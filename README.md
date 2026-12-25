@@ -2,15 +2,15 @@
 
 Plays [SFZ](https://sfzformat.com) instruments in web pages with [sfizz](https://github.com/sfztools/sfizz), compiled to WebAssembly.
 
-- **Examples in a page**: <https://sfz.tools/sfizz-webaudio/> shows SFZ text that can be changed and played, with a keyboard and the controls of the example.
-- **Whole instruments**: <https://sfz.tools/sfizz-webaudio/player.html> loads an SFZ file and its samples from the web, and plays it with a MIDI keyboard.
+- **Examples in a page**: <https://sfztools.github.io/sfizz-webaudio/> shows SFZ text that can be changed and played, with a keyboard and the controls of the example.
+- **Whole instruments**: <https://sfztools.github.io/sfizz-webaudio/player.html> loads an SFZ file and its samples from the web, and plays it with a MIDI keyboard.
 
 It is a set of static files, so any host works, GitHub Pages included. No special HTTP header is needed.
 
 ## Add a player to a page
 
 ```html
-<script type="module" src="https://sfz.tools/sfizz-webaudio/sfizz-player.js"></script>
+<script type="module" src="https://sfztools.github.io/sfizz-webaudio/sfizz-player.js"></script>
 
 <sfizz-player><pre>
 &lt;region&gt; sample=*saw cutoff=500 cutoff_cc1=6000
