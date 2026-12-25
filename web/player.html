@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFZ instrument player</title>
+<link rel="stylesheet" href="page.css">
+<script type="module" src="sfizz-player.js"></script>
+<script type="module" src="player.js"></script>
+</head>
+<body>
+<h1>SFZ instrument player</h1>
+<p>Choose an instrument, or give the address of an SFZ file, such as its page on GitHub.
+Its samples are downloaded when you press <b>Play</b>.</p>
+<form>
+  <select aria-label="Instrument"></select>
+  <input type="url" name="sfz" aria-label="Address of an SFZ file" placeholder="https://…/instrument.sfz" required>
+  <button>Open</button>
+</form>
+<div id="instrument"></div>
+<p class="note" id="credits"></p>
+<p class="note">The address of this page keeps the instrument, so you can share it.
+Other sites have to let web pages read their files, as GitHub does.
+See also the <a href="index.html">player for SFZ examples</a>.</p>
+</body>
+</html>

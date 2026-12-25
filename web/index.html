@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sfizz on the web</title>
+<link rel="stylesheet" href="page.css">
+<script type="module" src="sfizz-player.js"></script>
+</head>
+<body>
+<h1>sfizz on the web</h1>
+<p>Play SFZ in any page. Press <b>Play</b> or a key, then use the mouse, the computer keys
+or a MIDI keyboard. The text can be changed while it plays.
+To play a whole instrument, see the <a href="player.html">instrument player</a>.</p>
+
+<h2>A filter and its controller</h2>
+<sfizz-player><pre>
+&lt;control&gt;
+set_hdcc1=0.6 label_cc1=Cutoff
+set_hdcc20=0.3 label_cc20=Resonance
+
+&lt;global&gt;
+cutoff=200 cutoff_cc1=7200
+resonance_cc20=30
+ampeg_release=0.3
+
+&lt;region&gt; sample=*saw
+</pre></sfizz-player>
+
+<h2>Samples from the web</h2>
+<p>The <code>base</code> attribute gives the folder of the samples, here a snare drum of the
+<a href="https://github.com/studiorack/avl-drumkits">AVL Drumkits</a> with one sample for each range of velocity.
+Click lower on a key to play louder.</p>
+<sfizz-player keys="36-60" base="https://github.com/studiorack/avl-drumkits/blob/b06cb2c27359cbc68a830a82bddced05bd73d1a0/"><pre>
+&lt;control&gt; default_path=Samples/
+
+// The same snare, tuned by the key
+&lt;group&gt; lokey=36 hikey=60 pitch_keycenter=48 loop_mode=one_shot
+&lt;region&gt; hivel=26            sample=38-PearlSnare-1.flac
+&lt;region&gt; lovel=27 hivel=52   sample=38-PearlSnare-2.flac
+&lt;region&gt; lovel=53 hivel=77   sample=38-PearlSnare-3.flac
+&lt;region&gt; lovel=78 hivel=102  sample=38-PearlSnare-4.flac
+&lt;region&gt; lovel=103           sample=38-PearlSnare-5.flac
+</pre></sfizz-player>
+
+<h2>Keyswitches</h2>
+<sfizz-player><pre>
+&lt;global&gt;
+sw_lokey=36 sw_hikey=38 sw_default=36
+lokey=48 hikey=72
+ampeg_release=0.2
+
+&lt;region&gt; sw_last=36 sw_label=Sine sample=*sine
+&lt;region&gt; sw_last=37 sw_label=Triangle sample=*triangle
+&lt;region&gt; sw_last=38 sw_label=Square sample=*square volume=-9
+</pre></sfizz-player>
+
+<h2>Add it to a page</h2>
+<pre>&lt;script type="module" src="https://sfz.tools/sfizz-webaudio/sfizz-player.js"&gt;&lt;/script&gt;
+
+&lt;sfizz-player&gt;&lt;pre&gt;
+&amp;lt;region&amp;gt; sample=*saw cutoff=800
+&lt;/pre&gt;&lt;/sfizz-player&gt;</pre>
+<p>In Markdown, a code block with the language <code>sfz-play</code> becomes a player too.
+The <a href="https://github.com/sfztools/sfizz-webaudio">README</a> lists the options.</p>
+</body>
+</html>
