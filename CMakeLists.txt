@@ -15,7 +15,7 @@ include(cmake/CPM.cmake)
 CPMAddPackage(
     NAME sfizz
     GITHUB_REPOSITORY sfztools/sfizz
-    GIT_TAG 254f12578482c11af331b2e445264219e64d3cc4 # sfztools/sfizz#1472
+    GIT_TAG 2e4ebee487406100cea68a8231e7cd18dbc0d461
     EXCLUDE_FROM_ALL YES
     OPTIONS
         # Threads need the page to be cross-origin isolated, which neither
