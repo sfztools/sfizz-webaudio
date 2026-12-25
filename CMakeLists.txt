@@ -15,7 +15,7 @@ include(cmake/CPM.cmake)
 CPMAddPackage(
     NAME sfizz
     GITHUB_REPOSITORY sfztools/sfizz
-    GIT_TAG 24829b2ef4602df2dc841a524630095ed9ce5c8f
+    GIT_TAG 254f12578482c11af331b2e445264219e64d3cc4 # sfztools/sfizz#1472
     EXCLUDE_FROM_ALL YES
     OPTIONS
         # Threads need the page to be cross-origin isolated, which neither
@@ -28,8 +28,7 @@ set(SITE_DIR "${CMAKE_BINARY_DIR}/site")
 
 add_executable(sfizz_web src/engine.cpp)
 target_compile_features(sfizz_web PRIVATE cxx_std_17)
-# The internal target gives access to the parser, which finds the files to download
-target_link_libraries(sfizz_web PRIVATE sfizz::internal)
+target_link_libraries(sfizz_web PRIVATE sfizz::static)
 target_link_options(sfizz_web PRIVATE
     --no-entry
     -sMODULARIZE

@@ -70,7 +70,7 @@ npm test
 
 | File | Role |
 | :--- | :--- |
-| `src/engine.cpp` | The functions around sfizz, and the search for the files of an instrument |
+| `src/engine.cpp` | The functions around sfizz that the audio thread calls |
 | `web/processor.js` | Runs sfizz on the audio thread |
 | `web/engine.js` | Downloads the files, and talks to the audio thread |
 | `web/sfizz-player.js` | The `<sfizz-player>` element |

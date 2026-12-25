@@ -70,13 +70,11 @@ class SfizzProcessor extends AudioWorkletProcessor {
       this.sfizz.ccall('engine_remove_file', null, ['string'], [path]);
   }
 
-  scan(path) {
-    return this.callWithPath('engine_scan', path).split('\n').filter(Boolean);
-  }
-
+  // Returns the files that were missing. The instrument is only complete without any.
   load(path) {
-    const loaded = this.sfizz.ccall('engine_load', 'boolean', ['string'], [path]);
-    return { loaded, ...this.describe() };
+    this.loaded = this.sfizz.ccall('engine_load', 'boolean', ['string'], [path]);
+    return this.sfizz.UTF8ToString(this.sfizz._engine_missing_files())
+      .split('\n').filter(Boolean);
   }
 
   // The reply of sfizz to an OSC message, or undefined
@@ -96,6 +94,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
     const keys = this.query('/key/slots') ?? [];
     const keyswitches = this.query('/sw/last/slots') ?? [];
     return {
+      loaded: this.loaded,
       regions: this.sfizz._engine_num_regions(),
       unknownOpcodes: this.sfizz.UTF8ToString(this.sfizz._engine_unknown_opcodes())
         .split(',').filter(Boolean),

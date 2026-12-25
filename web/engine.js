@@ -115,7 +115,8 @@ export class Engine {
     const { signal } = this.loading;
 
     const main = pathOfUrl(url);
-    const missing = new Set();
+    const tried = new Set();
+    let missing;
     const downloaded = [];
     const progress = { files: 0, total: 0, bytes: 0 };
 
@@ -125,9 +126,10 @@ export class Engine {
     signal.throwIfAborted();
     await this.request('write', [main, data], [data]);
 
-    // An included file can need others, so look again after each round
+    // An included file can need others, so load again after each round
     for (;;) {
-      const queue = (await this.request('scan', [main])).filter((path) => !missing.has(path));
+      missing = await this.request('load', [main]);
+      const queue = missing.filter((path) => !tried.has(path));
       signal.throwIfAborted();
       if (queue.length === 0)
         break;
@@ -135,6 +137,7 @@ export class Engine {
       progress.total += queue.length;
       const worker = async () => {
         for (let path = queue.pop(); path; path = queue.pop()) {
+          tried.add(path);
           try {
             const file = await this.download(urlOfPath(path, url.protocol), signal);
             progress.bytes += file.byteLength;
@@ -143,7 +146,6 @@ export class Engine {
           } catch (error) {
             signal.throwIfAborted();
             console.warn(error.message);
-            missing.add(path);
           }
           progress.files++;
           onprogress?.(progress);
@@ -152,7 +154,7 @@ export class Engine {
       await Promise.all(Array.from({ length: PARALLEL_DOWNLOADS }, worker));
     }
 
-    const description = await this.request('load', [main]);
+    const description = await this.request('describe', []);
     // sfizz has decoded all the samples by now
     if (!keepFiles)
       this.send('remove', downloaded);
@@ -161,7 +163,7 @@ export class Engine {
     const folder = main.slice(0, main.lastIndexOf('/') + 1);
     return {
       ...description,
-      missing: [...missing].map((path) => path.startsWith(folder) ? path.slice(folder.length) : path),
+      missing: missing.map((path) => path.startsWith(folder) ? path.slice(folder.length) : path),
     };
   }
 

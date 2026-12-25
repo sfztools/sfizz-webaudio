@@ -1,108 +1,25 @@
 // SPDX-License-Identifier: MIT
 
 // The functions that the audio worklet calls. The files of an instrument live in
-// the in-memory file system of Emscripten: engine_scan() tells which ones are
-// missing, the page downloads them, and engine_load() then finds them all.
+// the in-memory file system of Emscripten. After engine_load(), the page downloads
+// the files that engine_missing_files() tells, and loads again.
 
 #include <sfizz.h>
-#include "parser/Parser.h"
-#include "parser/ParserListener.h"
-#include <absl/strings/str_replace.h>
-#include <absl/strings/strip.h>
 #include <emscripten/emscripten.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <memory>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace {
 
 constexpr int blockSize { 128 }; // The fixed block size of the audio worklets
-
-/**
- * Reads from the file system, and remembers the files that were not there.
- */
-class RecordingSource : public sfz::FileSource {
-public:
-    explicit RecordingSource(std::vector<fs::path>& missing)
-        : missing_(missing)
-    {
-    }
-
-    bool findName(const fs::path& directory, std::string& name, std::string& error) const override
-    {
-        return fileSystem()->findName(directory, name, error);
-    }
-
-    absl::optional<ResolvedFile> resolve(const fs::path& directory, const std::string& name) const override
-    {
-        return fileSystem()->resolve(directory, name);
-    }
-
-    std::unique_ptr<sfz::OpenFile> open(const fs::path& path) const override
-    {
-        auto file = fileSystem()->open(path);
-        if (!file)
-            missing_.push_back(path);
-
-        return file;
-    }
-
-private:
-    std::vector<fs::path>& missing_;
-};
-
-/**
- * Collects the sample files of the regions. This follows how the synth inherits
- * the opcodes from one header to the next.
- */
-class SampleCollector : public sfz::ParserListener {
-public:
-    void onParseFullBlock(const std::string& header, const std::vector<sfz::Opcode>& opcodes) override
-    {
-        if (header == "control") {
-            defaultPath_ = find(opcodes, "default_path");
-        } else if (header == "global") {
-            samples_ = { find(opcodes, "sample"), "", "" };
-        } else if (header == "master") {
-            samples_[1] = find(opcodes, "sample");
-            samples_[2].clear();
-        } else if (header == "group") {
-            samples_[2] = find(opcodes, "sample");
-        } else if (header == "region") {
-            std::string sample = find(opcodes, "sample");
-            for (size_t i = samples_.size(); sample.empty() && i-- > 0;)
-                sample = samples_[i];
-
-            if (!sample.empty() && sample[0] != '*')
-                samples.insert(defaultPath_ + sample);
-        } else if (header == "sample") {
-            embedded.insert(find(opcodes, "name"));
-        }
-    }
-
-    std::set<std::string> samples;
-    std::set<std::string> embedded;
-
-private:
-    static std::string find(const std::vector<sfz::Opcode>& opcodes, absl::string_view name)
-    {
-        std::string value;
-        for (const sfz::Opcode& opcode : opcodes) {
-            if (opcode.name == name)
-                value = absl::StrReplaceAll(absl::StripAsciiWhitespace(opcode.value), { { "\\", "/" } });
-        }
-
-        return value;
-    }
-
-    std::string defaultPath_;
-    std::array<std::string, 3> samples_; // <global>, <master> and <group>
-};
 
 struct Engine {
     sfizz_synth_t* synth { nullptr };
@@ -171,35 +88,22 @@ EMSCRIPTEN_KEEPALIVE void engine_remove_file(const char* path)
     fs::remove(path, ec);
 }
 
-/**
- * List the files that the instrument needs and does not have, one per line.
- *
- * The samples only come once all the included files are there, since those can
- * change where the samples are.
- */
-EMSCRIPTEN_KEEPALIVE const char* engine_scan(const char* path)
+EMSCRIPTEN_KEEPALIVE bool engine_load(const char* path)
 {
-    std::vector<fs::path> missing;
-    SampleCollector collector;
-    sfz::Parser parser;
-    parser.setFileSource(std::make_shared<RecordingSource>(missing));
-    parser.setListener(&collector);
-    parser.parseFile(path);
+    return sfizz_load_file(engine.synth, path);
+}
 
-    std::error_code ec;
-    const fs::path root = fs::path(path).parent_path();
-    if (missing.empty()) {
-        for (std::string sample : collector.samples) {
-            std::string error;
-            if (collector.embedded.count(sample) == 0
-                && !sfz::FileSource::fileSystem()->findName(root, sample, error))
-                missing.push_back(root / sample);
-        }
-    }
-
+/**
+ * List the files that the last load did not find, one per line.
+ */
+EMSCRIPTEN_KEEPALIVE const char* engine_missing_files()
+{
     std::set<std::string> lines;
-    for (const fs::path& file : missing) {
+    const int count = static_cast<int>(sfizz_get_num_missing_files(engine.synth));
+    for (int i = 0; i < count; ++i) {
+        const fs::path file = sfizz_get_missing_file(engine.synth, i);
         // In "a/../b.wav", "a" has to exist too
+        std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
         lines.insert(file.lexically_normal().string());
     }
@@ -209,11 +113,6 @@ EMSCRIPTEN_KEEPALIVE const char* engine_scan(const char* path)
         engine.text += line + '\n';
 
     return engine.text.c_str();
-}
-
-EMSCRIPTEN_KEEPALIVE bool engine_load(const char* path)
-{
-    return sfizz_load_file(engine.synth, path);
 }
 
 EMSCRIPTEN_KEEPALIVE const char* engine_unknown_opcodes()
