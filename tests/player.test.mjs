@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: MIT
+
+// Plays the built site in a browser. Run "npm test" after the build.
+
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { serve } from './server.mjs';
+
+const site = fileURLToPath(new URL('../build/site', import.meta.url));
+
+// One second of a mono 16-bit WAV file with a constant level
+function makeWav(level) {
+  const rate = 48000;
+  const wav = Buffer.alloc(44 + 2 * rate);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + 2 * rate, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(2 * rate, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(2 * rate, 40);
+  for (let i = 0; i < rate; i++)
+    wav.writeInt16LE(level * 32767, 44 + 2 * i);
+
+  return wav;
+}
+
+const page = (body) => `<!DOCTYPE html><script type="module" src="/sfizz-player.js"></script>${body}`;
+
+const files = {
+  '/saw.html': page('<sfizz-player><pre>&lt;region&gt; sample=*saw cutoff=500 cutoff_cc20=1200</pre></sfizz-player>'),
+  '/markdown.html': page('<pre><code class="language-sfz-play">&lt;region&gt; sample=*sine key=60\n</code></pre>'),
+  '/samples.html': page(`<sfizz-player base="/library/"><pre>
+    &lt;control&gt; default_path=Samples\\
+    &lt;region&gt; key=60 sample=level #1.wav
+    &lt;region&gt; key=62 sample=absent.wav</pre></sfizz-player>`),
+  '/library.html': page('<sfizz-player src="/library/Programs/main.sfz"></sfizz-player>'),
+  '/two.html': page('<sfizz-player>&lt;region&gt; sample=*sine</sfizz-player>'.repeat(2)),
+  // The sample comes from an included file, inherits from its group, and is in another folder
+  '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
+  '/library/Programs/map/drums.sfzh': '<group> sample=../$FOLDER/level #1.wav\n<region> key=36 pitch_keycenter=36\n',
+  '/library/Samples/level #1.wav': makeWav(0.5),
+};
+
+let server;
+let browser;
+
+before(async () => {
+  server = await serve(site, 0, files);
+  browser = await chromium.launch();
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+async function open(name) {
+  const tab = await browser.newPage();
+  tab.setDefaultTimeout(15000);
+  await tab.goto(`${server.url}/${name}`);
+  const player = tab.locator('sfizz-player').first();
+  return { tab, player, status: player.locator('.status') };
+}
+
+async function start(name) {
+  const opened = await open(name);
+  await opened.player.locator('.start').click();
+  await opened.player.locator('.start').waitFor({ state: 'hidden' });
+  return opened;
+}
+
+// The highest level that the player sends to the speakers during a moment
+const peak = (player) => player.evaluate(async ({ engine }) => {
+  const analyser = new AnalyserNode(engine.context, { fftSize: 8192 });
+  engine.volume.connect(analyser);
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  const samples = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(samples);
+  return Math.max(...samples.map(Math.abs));
+});
+
+const waitForText = (locator, text) => locator.filter({ hasText: text }).waitFor({ state: 'attached' });
+
+test('plays with the computer keys', async () => {
+  const { tab, player, status } = await start('saw.html');
+  assert.ok(await peak(player) < 1e-4);
+  await tab.keyboard.down('z');
+  await waitForText(status, '1 voice');
+  assert.ok(await peak(player) > 0.01);
+  await tab.keyboard.up('z');
+  await waitForText(status, '0 voices');
+  await tab.close();
+});
+
+test('plays with the mouse, which can start the player', async () => {
+  const { tab, player, status } = await open('saw.html');
+  const key = player.locator('[data-note="60"]');
+  await key.hover({ position: { x: 5, y: 120 } });
+  await tab.mouse.down();
+  await waitForText(status, '1 voice');
+  await tab.mouse.up();
+  await waitForText(status, '0 voices');
+  await tab.close();
+});
+
+test('plays with MIDI messages', async () => {
+  const { tab, player, status } = await start('saw.html');
+  await player.evaluate((element) => element.receiveMidi([0x90, 64, 100]));
+  await waitForText(status, '1 voice');
+  await player.evaluate((element) => element.receiveMidi([0xb0, 20, 127]));
+  assert.equal(await player.locator('.controls input').inputValue(), '1');
+  await player.evaluate((element) => element.receiveMidi([0x90, 64, 0]));
+  await waitForText(status, '0 voices');
+  await tab.close();
+});
+
+test('only shows the controls that the example uses', async () => {
+  const { tab, player } = await start('saw.html');
+  assert.deepEqual(await player.locator('.controls span').allTextContents(), ['CC 20']);
+  await tab.close();
+});
+
+test('loads the text again when it changes', async () => {
+  const { tab, player, status } = await start('saw.html');
+  await player.locator('textarea').fill('<region> sample=*sine key=60\n<region> sample=*sine key=61 not_an_opcode=1');
+  await waitForText(status, '2 regions');
+  await waitForText(player.locator('.problems'), 'not_an_opcode');
+  // The keys write in the text, and do not play
+  await player.locator('textarea').press('z');
+  assert.match(await player.locator('textarea').inputValue(), /z/);
+  assert.doesNotMatch(await status.textContent(), /voice/);
+  await tab.close();
+});
+
+test('turns the code blocks of Markdown into players', async () => {
+  const { tab, status } = await start('markdown.html');
+  await waitForText(status, '1 region');
+  await tab.close();
+});
+
+test('downloads the samples of an example, and tells which are missing', async () => {
+  const { tab, player, status } = await start('samples.html');
+  await waitForText(status, '1 region');
+  await waitForText(player.locator('.problems'), 'Samples/absent.wav');
+  await tab.keyboard.down('z');
+  assert.ok(await peak(player) > 0.05);
+  await tab.close();
+});
+
+test('loads an instrument with its included files', async () => {
+  const { tab, player, status } = await start('library.html');
+  await waitForText(status, '1 region');
+  assert.equal(await player.locator('.problems').isHidden(), true);
+  assert.equal(await player.locator('.editor').isHidden(), true);
+  assert.equal(await player.locator('[data-note="36"]').getAttribute('title'), 'C2: Kick');
+  await tab.keyboard.down('z');
+  assert.ok(await peak(player) > 0.05);
+  await tab.close();
+});
+
+test('sends the computer keys to the last player used', async () => {
+  const { tab, player, status } = await start('two.html');
+  const second = tab.locator('sfizz-player').nth(1);
+  await second.locator('.start').click();
+  await second.locator('.start').waitFor({ state: 'hidden' });
+  await tab.keyboard.down('z');
+  await waitForText(second.locator('.status'), '1 voice');
+  assert.doesNotMatch(await status.textContent(), /voice/);
+  await tab.keyboard.up('z');
+  await player.locator('.status').click();
+  await tab.keyboard.down('z');
+  await waitForText(status, '1 voice');
+  await tab.close();
+});

@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT
+
+// The piano keyboard of the player, and the computer keys which play it.
+
+const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+
+// The places of the computer keys, with their names on a US keyboard
+const COMPUTER_KEYS = [
+  ['KeyZ', 'Z'], ['KeyS', 'S'], ['KeyX', 'X'], ['KeyD', 'D'], ['KeyC', 'C'], ['KeyV', 'V'],
+  ['KeyG', 'G'], ['KeyB', 'B'], ['KeyH', 'H'], ['KeyN', 'N'], ['KeyJ', 'J'], ['KeyM', 'M'],
+  ['KeyQ', 'Q'], ['Digit2', '2'], ['KeyW', 'W'], ['Digit3', '3'], ['KeyE', 'E'], ['KeyR', 'R'],
+  ['Digit5', '5'], ['KeyT', 'T'], ['Digit6', '6'], ['KeyY', 'Y'], ['Digit7', '7'], ['KeyU', 'U'],
+  ['KeyI', 'I'],
+];
+
+const isBlack = (note) => NAMES[note % 12].length > 1;
+export const noteName = (note) => `${NAMES[note % 12]}${Math.floor(note / 12) - 1}`;
+
+/**
+ * The offset from the first computer key, or -1 for a key that does not play.
+ */
+export const offsetOfKey = (code) => COMPUTER_KEYS.findIndex(([keyCode]) => keyCode === code);
+
+/**
+ * The names of the computer keys on the keyboard of the user, where the browser
+ * can tell.
+ */
+async function computerKeyNames() {
+  const layout = await navigator.keyboard?.getLayoutMap?.().catch(() => undefined);
+  return COMPUTER_KEYS.map(([code, name]) => layout?.get(code)?.toUpperCase() ?? name);
+}
+
+export class Keyboard {
+  /**
+   * @param {HTMLElement} element
+   * @param {(note: number, velocity: number, source: string) => void} press
+   * @param {(note: number, source: string) => void} release
+   */
+  constructor(element, press, release) {
+    this.element = element;
+    this.keys = new Map();
+    this.start = 60; // The note of the first computer key
+    this.names = COMPUTER_KEYS.map(([, name]) => name);
+    this.pointers = new Map();
+    this.press = press;
+    this.release = release;
+    computerKeyNames().then((names) => {
+      this.names = names;
+      this.showNames();
+    });
+
+    element.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0)
+        return;
+
+      // The pointer moves from key to key
+      event.target.releasePointerCapture?.(event.pointerId);
+      this.movePointer(event);
+    });
+    element.addEventListener('pointermove', (event) => {
+      if (this.pointers.has(event.pointerId))
+        this.movePointer(event);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
+      element.addEventListener(type, (event) => this.liftPointer(event.pointerId));
+  }
+
+  movePointer(event) {
+    const key = event.target.closest?.('[data-note]')
+      && this.element.getRootNode().elementFromPoint(event.clientX, event.clientY)?.closest('[data-note]');
+    const note = key ? Number(key.dataset.note) : undefined;
+    const previous = this.pointers.get(event.pointerId);
+    if (this.pointers.has(event.pointerId) && note === previous)
+      return;
+
+    const source = `pointer${event.pointerId}`;
+    if (previous !== undefined)
+      this.release(previous, source);
+
+    this.pointers.set(event.pointerId, note);
+    if (note !== undefined) {
+      // Louder towards the bottom of the key
+      const { top, height } = key.getBoundingClientRect();
+      const velocity = 0.2 + 0.8 * (event.clientY - top) / (0.9 * height);
+      this.press(note, Math.min(1, velocity), source);
+    }
+  }
+
+  liftPointer(id) {
+    const note = this.pointers.get(id);
+    this.pointers.delete(id);
+    if (note !== undefined)
+      this.release(note, `pointer${id}`);
+  }
+
+  /**
+   * Draw the keys.
+   *
+   * @param {{ key, label }[]} playable the keys which make a sound
+   * @param {{ key, label }[]} keyswitches
+   * @param {[number, number]} range the keys to show, chosen from the others if missing
+   */
+  draw(playable, keyswitches, range) {
+    const sounding = new Map(playable.map(({ key, label }) => [key, label]));
+    const switches = new Map(keyswitches.map(({ key, label }) => [key, label]));
+    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys(), ...switches.keys()]);
+
+    this.low = isBlack(low) ? low - 1 : low;
+    this.high = isBlack(high) ? high + 1 : high;
+    this.keys.clear();
+    this.element.replaceChildren();
+    for (let note = this.low; note <= this.high; note++) {
+      const key = document.createElement('div');
+      key.dataset.note = note;
+      key.className = isBlack(note) ? 'key black' : 'key white';
+      key.classList.toggle('silent', !sounding.has(note) && !switches.has(note));
+      key.classList.toggle('switch', switches.has(note));
+      const label = switches.get(note) || sounding.get(note);
+      key.title = label ? `${noteName(note)}: ${label}` : noteName(note);
+
+      const text = document.createElement('span');
+      text.className = 'label';
+      text.textContent = label || (note % 12 === 0 ? noteName(note) : '');
+      const shortcut = document.createElement('kbd');
+      key.append(text, shortcut);
+      // The black keys are inside of the white ones on their left
+      (isBlack(note) ? this.element.lastElementChild : this.element).append(key);
+      this.keys.set(note, { key, shortcut });
+    }
+
+    this.moveTo(this.bestStart([...sounding.keys()]));
+  }
+
+  static chooseRange(keys) {
+    const low = Math.min(...keys);
+    const high = Math.max(...keys);
+    if (keys.length === 0 || high - low > 72)
+      return [36, 96];
+
+    // Whole octaves, and two of them at least
+    const first = 12 * Math.floor(low / 12);
+    const last = Math.max(first + 24, 12 * Math.ceil((high + 1) / 12) - 1);
+    return [first, Math.min(127, last)];
+  }
+
+  // The octave from which the computer keys play the most notes, near the middle C
+  bestStart(notes) {
+    const count = (start) => notes.filter((note) => note >= start && note < start + COMPUTER_KEYS.length
+      && note >= this.low && note <= this.high).length;
+    const starts = Array.from({ length: 10 }, (_, octave) => 12 * octave);
+    return starts.reduce((best, start) => {
+      const gain = count(start) - count(best);
+      return gain > 0 || (gain === 0 && Math.abs(start - 60) < Math.abs(best - 60)) ? start : best;
+    });
+  }
+
+  /**
+   * Set the note of the first computer key.
+   */
+  moveTo(start) {
+    this.start = Math.min(108, Math.max(0, start));
+    this.showNames();
+    // Only scroll the keyboard, and not the page
+    const key = this.keys.get(this.start)?.key;
+    if (key)
+      this.element.scrollTo({ left: key.offsetLeft });
+  }
+
+  showNames() {
+    for (const [note, { shortcut }] of this.keys)
+      shortcut.textContent = this.names[note - this.start] ?? '';
+  }
+
+  light(note, on) {
+    this.keys.get(note)?.key.classList.toggle('on', on);
+  }
+}
