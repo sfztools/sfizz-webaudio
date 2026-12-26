@@ -3,77 +3,57 @@ name: build
 on:
   push:
     branches:
-      - '*'
+      - main
+  pull_request:
 
-env:
-  BUILD_TYPE: Release
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      emsdk_version: 7.0.5
     steps:
-      - uses: actions/checkout@v2
-        with:
-          submodules: recursive
-      - uses: mymindstorm/setup-emsdk@v11
-      - name: Create Build Environment
-        shell: bash
-        working-directory: ${{runner.workspace}}/sfizz-webaudio
-        run: cmake -E make_directory build
-      - name: Configure CMake
-        shell: bash
-        working-directory: ${{runner.workspace}}/sfizz-webaudio/build
+      - uses: actions/checkout@v7
+      - name: Install Emscripten
         run: |
-          emcmake cmake "$GITHUB_WORKSPACE" -DCMAKE_BUILD_TYPE=Release
+          git clone --depth 1 --branch "$emsdk_version" \
+            https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$emsdk_version"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$emsdk_version"
       - name: Build
-        shell: bash
-        working-directory: ${{runner.workspace}}/sfizz-webaudio/build
         run: |
-          cmake --build . --config "$BUILD_TYPE" -j 2
-      - name: Inspect directory
-        working-directory: ${{runner.workspace}}/sfizz-webaudio
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build
+          cmake --build build --parallel 4
+      - name: Test
         run: |
-          pwd
-          ls -al
-          ls -al build
-      - name: Archive artifacts
-        uses: actions/upload-artifact@v2
+          npm install
+          npx playwright install --with-deps chromium
+          npm test
+      - uses: actions/upload-artifact@v7
         with:
-          name: sfizz-webaudio
-          path: |
-             index.html
-             index.js
-             index.css
-             sfizz-node.js
-             sfizz-processor.js
-             build/sfizz.wasm.js
-             util/WASMAudioBuffer.js
+          name: site
+          path: build/site
 
-  upload:
-    name: Create release and upload artifacts
-    needs:
-      - build
+  publish:
+    # Only from the main branch, since this replaces the site
+    if: github.event_name == 'push'
+    needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v2
-      - name: Inspect directory
-        run: ls -alFR
-      - name: Upload to GitHub pages
-        uses: peaceiris/actions-gh-pages@v3
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: site
+      - name: Publish to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: www
-          publish_dir: ./sfizz-webaudio
+          publish_dir: ./site
           force_orphan: true
-      - name: Rezip artifact
-        uses: montudor/action-zip@v1
-        with:
-          args: zip -r sfizz-webaudio.zip sfizz-webaudio
-      - name: Create release and upload artifacts
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-            wget -q https://github.com/TheAssassin/pyuploadtool/releases/download/continuous/pyuploadtool-x86_64.AppImage
-            chmod +x pyuploadtool-x86_64.AppImage
-            ./pyuploadtool-x86_64.AppImage sfizz-webaudio.zip
