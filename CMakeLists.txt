@@ -15,7 +15,7 @@ include(cmake/CPM.cmake)
 CPMAddPackage(
     NAME sfizz
     GITHUB_REPOSITORY sfztools/sfizz
-    GIT_TAG 2e4ebee487406100cea68a8231e7cd18dbc0d461
+    GIT_TAG 7713881ddb3ae648a126f49b26e966edb3b77421
     EXCLUDE_FROM_ALL YES
     OPTIONS
         # Threads need the page to be cross-origin isolated, which neither
@@ -38,7 +38,6 @@ target_link_options(sfizz_web PRIVATE
     -sMAXIMUM_MEMORY=4GB
     -sINITIAL_MEMORY=64MB
     -sSTACK_SIZE=1MB
-    -sFORCE_FILESYSTEM
     -sINCOMING_MODULE_JS_API=instantiateWasm
     "-sEXPORTED_FUNCTIONS=_malloc,_free"
     "-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8,HEAPF32"

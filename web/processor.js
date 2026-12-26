@@ -51,7 +51,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
 
   // Loading
 
-  write(path, data) {
+  add(path, data) {
     const { sfizz } = this;
     const bytes = new Uint8Array(data);
     const pointer = sfizz._malloc(bytes.length || 1);
@@ -59,11 +59,8 @@ class SfizzProcessor extends AudioWorkletProcessor {
       throw new Error('Not enough memory for the samples');
 
     sfizz.HEAPU8.set(bytes, pointer);
-    const written = sfizz.ccall('engine_write_file', 'boolean',
-      ['string', 'number', 'number'], [path, pointer, bytes.length]);
+    sfizz.ccall('engine_add_file', null, ['string', 'number', 'number'], [path, pointer, bytes.length]);
     sfizz._free(pointer);
-    if (!written)
-      throw new Error(`Could not store ${path}`);
   }
 
   remove(paths) {

@@ -1,21 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 // The functions that the audio worklet calls. The files of an instrument live in
-// the in-memory file system of Emscripten. After engine_load(), the page downloads
-// the files that engine_missing_files() tells, and loads again.
+// a memory source of sfizz. After engine_load(), the page downloads the files that
+// engine_missing_files() tells, and loads again.
 
 #include <sfizz.h>
 #include <emscripten/emscripten.h>
 #include <array>
-#include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <set>
 #include <string>
-#include <system_error>
 #include <vector>
-
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -24,6 +18,7 @@ constexpr int blockSize { 128 }; // The fixed block size of the audio worklets
 struct Engine {
     sfizz_synth_t* synth { nullptr };
     sfizz_client_t* client { nullptr };
+    sfizz_file_source_t* files { nullptr };
     std::array<std::vector<float>, 2> output { std::vector<float>(blockSize), std::vector<float>(blockSize) };
     std::string text; // Backs the strings given to JavaScript
     std::string reply;
@@ -62,35 +57,25 @@ EMSCRIPTEN_KEEPALIVE void engine_create(float sampleRate)
 {
     engine.synth = sfizz_create_synth();
     engine.client = sfizz_create_client(nullptr);
+    engine.files = sfizz_create_memory_file_source();
     sfizz_set_receive_callback(engine.client, &appendReply);
     sfizz_set_sample_rate(engine.synth, sampleRate);
     sfizz_set_samples_per_block(engine.synth, blockSize);
 }
 
-/**
- * Add a file, with the folders that lead to it.
- */
-EMSCRIPTEN_KEEPALIVE bool engine_write_file(const char* path, const uint8_t* data, size_t size)
+EMSCRIPTEN_KEEPALIVE void engine_add_file(const char* path, const uint8_t* data, size_t size)
 {
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    FILE* file = std::fopen(path, "wb");
-    if (!file)
-        return false;
-
-    const bool written = std::fwrite(data, 1, size, file) == size;
-    return std::fclose(file) == 0 && written;
+    sfizz_add_memory_file(engine.files, path, data, size);
 }
 
 EMSCRIPTEN_KEEPALIVE void engine_remove_file(const char* path)
 {
-    std::error_code ec;
-    fs::remove(path, ec);
+    sfizz_remove_memory_file(engine.files, path);
 }
 
 EMSCRIPTEN_KEEPALIVE bool engine_load(const char* path)
 {
-    return sfizz_load_file(engine.synth, path);
+    return sfizz_load_file_from_source(engine.synth, path, engine.files);
 }
 
 /**
@@ -98,19 +83,12 @@ EMSCRIPTEN_KEEPALIVE bool engine_load(const char* path)
  */
 EMSCRIPTEN_KEEPALIVE const char* engine_missing_files()
 {
-    std::set<std::string> lines;
+    engine.text.clear();
     const int count = static_cast<int>(sfizz_get_num_missing_files(engine.synth));
     for (int i = 0; i < count; ++i) {
-        const fs::path file = sfizz_get_missing_file(engine.synth, i);
-        // In "a/../b.wav", "a" has to exist too
-        std::error_code ec;
-        fs::create_directories(file.parent_path(), ec);
-        lines.insert(file.lexically_normal().string());
+        engine.text += sfizz_get_missing_file(engine.synth, i);
+        engine.text += '\n';
     }
-
-    engine.text.clear();
-    for (const std::string& line : lines)
-        engine.text += line + '\n';
 
     return engine.text.c_str();
 }
