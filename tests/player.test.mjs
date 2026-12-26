@@ -145,8 +145,9 @@ test('shows the current keyswitch', async () => {
   await waitForText(player.locator('.keyswitch'), 'Keyswitch: D2');
   assert.equal(await current.getAttribute('data-note'), '38');
   // The other keys do not change it
-  await tab.keyboard.press('z');
-  await waitForText(player.locator('.status'), 'voice');
+  await tab.keyboard.down('z');
+  await waitForText(player.locator('.status'), '1 voice');
+  await tab.keyboard.up('z');
   assert.equal(await current.getAttribute('data-note'), '38');
   await tab.close();
 });
