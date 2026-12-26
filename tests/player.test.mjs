@@ -55,6 +55,13 @@ const files = {
     <region> seq_position=1
     <region> seq_position=2 volume=-40</textarea></sfizz-player>`),
   '/two.html': page('<sfizz-player>&lt;region&gt; sample=*sine</sfizz-player>'.repeat(2)),
+  '/escape.html': page('<sfizz-player base="/"><textarea><region> key=60 sample=../../outside.com/escape.wav</textarea></sfizz-player>'),
+  '/wide-switches.html': page(`<sfizz-player><textarea>
+    <global> sw_lokey=12 sw_hikey=13 sw_default=12 lokey=36 hikey=96
+    <region> sw_last=12 sw_label=Low sample=*sine
+    <region> sw_last=13 sw_label=High sample=*saw</textarea></sfizz-player>`),
+  '/wrapped-markdown.html': page('<div class="language-sfz-play highlight"><pre><code>&lt;region&gt; sample=*sine key=60\n</code></pre></div>'),
+  '/engine.html': '<!DOCTYPE html><script type="module" src="/engine.js"></script>',
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
   '/library/Programs/map/drums.sfzh': '<group> sample=../$FOLDER/level #1.wav\n<region> key=36 pitch_keycenter=36\n',
@@ -265,16 +272,23 @@ test('plays each MIDI message once with several players', async () => {
   await tab.evaluate(() => window.sendMidi(0x90, 60, 100));
   await waitForText(second, /^1 voice$/);
   assert.doesNotMatch(await status.textContent(), /voice/);
-  // All notes off
+  // All notes off stops voices and clears held key lights
   await tab.evaluate(() => window.sendMidi(0xb0, 123, 0));
   await waitForText(second, '0 voices');
+  assert.equal(await tab.locator('sfizz-player').nth(1).locator('.key.on').count(), 0);
   await tab.close();
 });
 
 test('follows the changes of its attributes', async () => {
   const { tab, player, status } = await start('saw.html');
+  // Changing keys or readonly keeps the running engine alive
   await player.evaluate((element) => element.setAttribute('keys', '48-59'));
   assert.equal(await player.locator('[data-note]').count(), 12);
+  assert.equal(await player.evaluate((element) => element.ready), true);
+  await player.evaluate((element) => element.setAttribute('readonly', ''));
+  assert.equal(await player.locator('textarea').evaluate((el) => el.readOnly), true);
+  assert.equal(await player.evaluate((element) => element.ready), true);
+  // Changing src stops and switches to the new instrument
   await player.evaluate((element) => element.setAttribute('src', '/library/Programs/main.sfz'));
   assert.equal(await player.locator('.editor').isHidden(), true);
   await player.locator('.start').click();
@@ -307,8 +321,146 @@ test('waits for the text when the script loads before it', async () => {
     inner.write('<pre><code class="language-sfz-play">&lt;region> key=2</code></pre>');
     inner.close();
     await new Promise((resolve) => { setTimeout(resolve); });
-    return [...inner.querySelectorAll('sfizz-player')].map((player) => player.editor?.text);
+    return [...inner.querySelectorAll('sfizz-player')].map((player) => player.text);
   });
   assert.deepEqual(texts, ['<region> key=1', '<region> key=2']);
+  await tab.close();
+});
+
+test('works with Engine directly on a custom AudioContext and routing', async () => {
+  const tab = await browser.newPage();
+  tab.setDefaultTimeout(15000);
+  await tab.goto(`${server.url}/engine.html`);
+  const result = await tab.evaluate(async () => {
+    const { Engine } = await import('/engine.js');
+    const context = new AudioContext();
+    await context.resume();
+    const analyser = new AnalyserNode(context, { fftSize: 8192 });
+    const engine = await Engine.create({ context, destination: analyser });
+    const fromUrl = await engine.load('/library/Programs/main.sfz');
+    const fromText = await engine.load('/library/Samples/', {
+      text: '<region> key=60 sample=level #1.wav',
+      keepFiles: true,
+    });
+    engine.noteOn(60, 0.9);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    const level = Math.max(...samples.map(Math.abs));
+    engine.noteOff(60);
+    engine.close();
+    await context.close();
+    return {
+      sameContext: engine.context === context,
+      urlRegions: fromUrl.regions,
+      textRegions: fromText.regions,
+      level,
+    };
+  });
+  assert.equal(result.sameContext, true);
+  assert.equal(result.urlRegions, 1);
+  assert.equal(result.textRegions, 1);
+  assert.ok(result.level > 0.05);
+  await tab.close();
+});
+
+test('refuses to download sample paths that escape the host', async () => {
+  const tab = await browser.newPage();
+  tab.setDefaultTimeout(15000);
+  const requests = [];
+  tab.on('request', (request) => requests.push(request.url()));
+  await tab.goto(`${server.url}/escape.html`);
+  const player = tab.locator('sfizz-player').first();
+  await player.evaluate((el) => el.start());
+  await waitForText(player.locator('.problems'), 'outside.com/escape.wav');
+  assert.equal(requests.some((url) => url.includes('outside.com')), false);
+  await tab.close();
+});
+
+test('supports programmatic text, await start(), press/release, and events', async () => {
+  const { tab, player, status } = await open('keyswitches.html');
+  const events = await player.evaluate(async (el) => {
+    const log = [];
+    el.addEventListener('load', ({ detail }) => log.push(['load', detail.regions]));
+    el.addEventListener('keyswitch', ({ detail }) => log.push(['keyswitch', detail.key, detail.name]));
+    await el.start();
+    el.press(38);
+    el.release(38);
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    el.press(60, 0.9);
+    return log;
+  });
+  await waitForText(status, '1 voice');
+  await player.evaluate((el) => { el.release(60); });
+  await waitForText(status, '0 voices');
+  assert.deepEqual(events[0], ['load', 2]);
+  assert.ok(events.some(([type, key]) => type === 'keyswitch' && key === 38));
+
+  await player.evaluate((el) => { el.text = '<region> sample=*sine key=60'; });
+  await waitForText(status, '1 region');
+  assert.equal(await player.evaluate((el) => el.text), '<region> sample=*sine key=60');
+  await tab.close();
+});
+
+test('shows keyswitches even on wide instruments and preserves octave shift on reload', async () => {
+  const { tab, player, status } = await start('wide-switches.html');
+  assert.equal(await player.locator('[data-note="12"]').count(), 1);
+  assert.equal(await player.locator('[data-note="12"]').getAttribute('class'), 'key white switch current');
+
+  // Shift octave down, edit text, and check that the Z shortcut stays on the shifted key
+  const before = await player.locator('[data-note]:has(kbd:text-is("Z"))').getAttribute('data-note');
+  await player.locator('.down').click();
+  const shifted = await player.locator('[data-note]:has(kbd:text-is("Z"))').getAttribute('data-note');
+  assert.equal(Number(shifted), Number(before) - 12);
+  await player.evaluate((el) => { el.text = `${el.text}\n<region> sw_last=12 key=97 sample=*sine`; });
+  await waitForText(status, '3 regions');
+  const after = await player.locator('[data-note]:has(kbd:text-is("Z"))').getAttribute('data-note');
+  assert.equal(after, shifted);
+  await tab.close();
+});
+
+test('upgrades wrapped Markdown code blocks and exports upgradeCodeBlocks', async () => {
+  const { tab, status } = await start('wrapped-markdown.html');
+  await waitForText(status, '1 region');
+  const count = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box);
+    return box.querySelectorAll('sfizz-player').length;
+  });
+  assert.equal(count, 1);
+  await tab.close();
+});
+
+test('removes MIDI statechange listeners on stop and cancels stop-during-start', async () => {
+  const { tab, player } = await open('saw.html', () => {
+    const input = Object.assign(new EventTarget(), { name: 'Test', state: 'connected', open() {} });
+    let stateListeners = 0;
+    const access = Object.assign(new EventTarget(), { inputs: new Map([['test', input]]) });
+    const add = access.addEventListener.bind(access);
+    const remove = access.removeEventListener.bind(access);
+    access.addEventListener = (type, fn, opts) => { if (type === 'statechange') stateListeners++; return add(type, fn, opts); };
+    access.removeEventListener = (type, fn, opts) => { if (type === 'statechange') stateListeners--; return remove(type, fn, opts); };
+    navigator.requestMIDIAccess = async () => access;
+    window.midiListenerCount = () => stateListeners;
+  });
+  // Stop immediately while start() is still initializing
+  const stoppedEarly = await player.evaluate(async (el) => {
+    const p = el.start();
+    el.stop();
+    await p;
+    return { ready: el.ready, hasEngine: Boolean(el.engine) };
+  });
+  assert.deepEqual(stoppedEarly, { ready: false, hasEngine: false });
+
+  // Start, connect MIDI twice, then stop: listener count must return to 0
+  await player.evaluate((el) => el.start());
+  await player.locator('.midi').click();
+  await player.locator('.midi').click();
+  assert.equal(await tab.evaluate(() => window.midiListenerCount()), 1);
+  await player.evaluate((el) => el.stop());
+  assert.equal(await tab.evaluate(() => window.midiListenerCount()), 0);
   await tab.close();
 });

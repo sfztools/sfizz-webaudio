@@ -38,7 +38,7 @@ target_link_options(sfizz_web PRIVATE
     -sMAXIMUM_MEMORY=4GB
     -sINITIAL_MEMORY=64MB
     -sSTACK_SIZE=1MB
-    -sINCOMING_MODULE_JS_API=instantiateWasm
+    -sINCOMING_MODULE_JS_API=wasmBinary
     "-sEXPORTED_FUNCTIONS=_malloc,_free"
     "-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8,HEAPF32"
 )

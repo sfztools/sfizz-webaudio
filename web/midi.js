@@ -16,9 +16,11 @@ export async function midiAllowed() {
 
 /**
  * Listen to all the devices, including those connected later.
+ * Returns a function that stops notifying `changed`.
  *
  * @param {(event: MIDIMessageEvent) => void} receive
  * @param {(names: string[]) => void} changed called with the names of the devices
+ * @returns {Promise<() => void>}
  */
 export async function connectMidi(receive, changed) {
   access ??= navigator.requestMIDIAccess();
@@ -39,4 +41,5 @@ export async function connectMidi(receive, changed) {
   };
   midi.addEventListener('statechange', update);
   update();
+  return () => midi.removeEventListener('statechange', update);
 }
