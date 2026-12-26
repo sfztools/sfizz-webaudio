@@ -37,10 +37,12 @@ const page = (body) => `<!DOCTYPE html><script type="module" src="/sfizz-player.
 const files = {
   '/saw.html': page('<sfizz-player><pre>&lt;region&gt; sample=*saw cutoff=500 cutoff_cc20=1200</pre></sfizz-player>'),
   '/markdown.html': page('<pre><code class="language-sfz-play">&lt;region&gt; sample=*sine key=60\n</code></pre>'),
-  '/samples.html': page(`<sfizz-player base="/library/"><pre>
-    &lt;control&gt; default_path=Samples\\
-    &lt;region&gt; key=60 sample=level #1.wav
-    &lt;region&gt; key=62 sample=absent.wav</pre></sfizz-player>`),
+  '/samples.html': page(`<sfizz-player base="/library"><textarea>
+    <control> default_path=Samples\\
+
+    <region> key=60 sample=level #1.wav
+    <region> key=62 sample=absent.wav</textarea></sfizz-player>`),
+  '/unescaped.html': page('<sfizz-player><pre><region> sample=*sine</pre></sfizz-player>'),
   '/library.html': page('<sfizz-player src="/library/Programs/main.sfz"></sfizz-player>'),
   '/two.html': page('<sfizz-player>&lt;region&gt; sample=*sine</sfizz-player>'.repeat(2)),
   // The sample comes from an included file, inherits from its group, and is in another folder
@@ -62,16 +64,17 @@ after(async () => {
   server?.close();
 });
 
-async function open(name) {
+async function open(name, script = () => {}) {
   const tab = await browser.newPage();
+  await tab.addInitScript(script);
   tab.setDefaultTimeout(15000);
   await tab.goto(`${server.url}/${name}`);
   const player = tab.locator('sfizz-player').first();
   return { tab, player, status: player.locator('.status') };
 }
 
-async function start(name) {
-  const opened = await open(name);
+async function start(name, script) {
+  const opened = await open(name, script);
   await opened.player.locator('.start').click();
   await opened.player.locator('.start').waitFor({ state: 'hidden' });
   return opened;
@@ -178,5 +181,81 @@ test('sends the computer keys to the last player used', async () => {
   await player.locator('.status').click();
   await tab.keyboard.down('z');
   await waitForText(status, '1 voice');
+  await tab.close();
+});
+
+test('stops the notes of a player when another is used', async () => {
+  const { tab, status } = await start('two.html');
+  await tab.keyboard.down('z');
+  await waitForText(status, '1 voice');
+  await tab.locator('sfizz-player').nth(1).locator('textarea').click();
+  await waitForText(status, '0 voices');
+  await tab.close();
+});
+
+test('plays each MIDI message once with several players', async () => {
+  const { tab, status } = await start('two.html', () => {
+    const input = Object.assign(new EventTarget(), { name: 'Test', state: 'connected', open() {} });
+    const access = Object.assign(new EventTarget(), { inputs: new Map([['test', input]]) });
+    navigator.requestMIDIAccess = async () => access;
+    window.sendMidi = (...data) => input.dispatchEvent(Object.assign(new Event('midimessage'), { data }));
+  });
+  for (const player of await tab.locator('sfizz-player').all()) {
+    if (await player.locator('.start').isVisible()) {
+      await player.locator('.start').click();
+      await player.locator('.start').waitFor({ state: 'hidden' });
+    }
+    await player.locator('.midi').click();
+    await waitForText(player.locator('.midi'), 'MIDI: Test');
+  }
+  const second = tab.locator('sfizz-player').nth(1).locator('.status');
+  await tab.evaluate(() => window.sendMidi(0x90, 60, 100));
+  await waitForText(second, /^1 voice$/);
+  assert.doesNotMatch(await status.textContent(), /voice/);
+  // All notes off
+  await tab.evaluate(() => window.sendMidi(0xb0, 123, 0));
+  await waitForText(second, '0 voices');
+  await tab.close();
+});
+
+test('follows the changes of its attributes', async () => {
+  const { tab, player, status } = await start('saw.html');
+  await player.evaluate((element) => element.setAttribute('keys', '48-59'));
+  assert.equal(await player.locator('[data-note]').count(), 12);
+  await player.evaluate((element) => element.setAttribute('src', '/library/Programs/main.sfz'));
+  assert.equal(await player.locator('.editor').isHidden(), true);
+  await player.locator('.start').click();
+  await waitForText(status, '1 region');
+  assert.equal(await player.locator('[data-note="48"]').getAttribute('class'), 'key white silent');
+  await tab.close();
+});
+
+test('tells when HTML took the headers of the text', async () => {
+  const { tab, player } = await open('unescaped.html');
+  await waitForText(player.locator('.problems'), 'textarea');
+  await tab.close();
+});
+
+test('waits for the text when the script loads before it', async () => {
+  const { tab } = await open('saw.html');
+  const texts = await tab.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const inner = frame.contentDocument;
+    inner.open();
+    inner.write('<body>');
+    const script = Object.assign(inner.createElement('script'), { type: 'module', src: '/sfizz-player.js' });
+    const loaded = new Promise((resolve) => { script.onload = resolve; });
+    inner.head.append(script);
+    await loaded;
+    inner.write('<sfizz-player>');
+    await undefined;
+    inner.write('<textarea><region> key=1</textarea></sfizz-player>');
+    inner.write('<pre><code class="language-sfz-play">&lt;region> key=2</code></pre>');
+    inner.close();
+    await new Promise((resolve) => { setTimeout(resolve); });
+    return [...inner.querySelectorAll('sfizz-player')].map((player) => player.editor?.text);
+  });
+  assert.deepEqual(texts, ['<region> key=1', '<region> key=2']);
   await tab.close();
 });

@@ -17,7 +17,7 @@ export async function midiAllowed() {
 /**
  * Listen to all the devices, including those connected later.
  *
- * @param {(bytes: Uint8Array) => void} receive
+ * @param {(event: MIDIMessageEvent) => void} receive
  * @param {(names: string[]) => void} changed called with the names of the devices
  */
 export async function connectMidi(receive, changed) {
@@ -27,12 +27,11 @@ export async function connectMidi(receive, changed) {
     throw error;
   });
 
-  const listener = ({ data }) => receive(data);
   const update = () => {
     const inputs = [...midi.inputs.values()].filter((input) => input.state === 'connected');
     // Adding the same listener again does nothing
     for (const input of inputs) {
-      input.addEventListener('midimessage', listener);
+      input.addEventListener('midimessage', receive);
       input.open();
     }
 

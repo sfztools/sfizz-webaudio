@@ -44,8 +44,9 @@ class SfizzProcessor extends AudioWorkletProcessor {
     }
   }
 
-  callWithPath(name, path) {
-    return this.sfizz.ccall(name, 'string', ['string'], [path]);
+  // Call a function of engine.cpp which returns a list
+  list(name, separator) {
+    return this.sfizz.ccall(name, 'string').split(separator).filter(Boolean);
   }
 
   // Loading
@@ -73,13 +74,12 @@ class SfizzProcessor extends AudioWorkletProcessor {
   // Returns the files that were missing. The instrument is only complete without any.
   load(path) {
     this.loaded = this.sfizz.ccall('engine_load', 'boolean', ['string'], [path]);
-    return this.sfizz.UTF8ToString(this.sfizz._engine_missing_files())
-      .split('\n').filter(Boolean);
+    return this.list('engine_missing_files', '\n');
   }
 
   // The reply of sfizz to an OSC message, or undefined
   query(path) {
-    const reply = this.callWithPath('engine_query', path);
+    const reply = this.sfizz.ccall('engine_query', 'string', ['string'], [path]);
     const value = reply.slice(1);
     switch (reply[0]) {
       case 's': return value;
@@ -96,8 +96,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
     return {
       loaded: this.loaded,
       regions: this.sfizz._engine_num_regions(),
-      unknownOpcodes: this.sfizz.UTF8ToString(this.sfizz._engine_unknown_opcodes())
-        .split(',').filter(Boolean),
+      unknownOpcodes: this.list('engine_unknown_opcodes', ','),
       keys: keys.map((key) => ({ key, label: this.query(`/key${key}/label`) })),
       keyswitches: keyswitches.map((key) => ({ key, label: this.query(`/sw/last/${key}/label`) })),
       controls: (this.query('/cc/slots') ?? []).map((cc) => ({
@@ -117,7 +116,6 @@ class SfizzProcessor extends AudioWorkletProcessor {
   pitchWheel(value) { this.sfizz._engine_pitch_wheel(value); }
   aftertouch(value) { this.sfizz._engine_aftertouch(value); }
   polyAftertouch(note, value) { this.sfizz._engine_poly_aftertouch(note, value); }
-  allSoundOff() { this.sfizz._engine_all_sound_off(); }
   close() { this.closed = true; }
 
   process(inputs, [output]) {

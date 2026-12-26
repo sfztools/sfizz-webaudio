@@ -39,9 +39,9 @@ target_link_options(sfizz_web PRIVATE
     -sINITIAL_MEMORY=64MB
     -sSTACK_SIZE=1MB
     -sFORCE_FILESYSTEM
-    -sINCOMING_MODULE_JS_API=instantiateWasm,print,printErr
+    -sINCOMING_MODULE_JS_API=instantiateWasm
     "-sEXPORTED_FUNCTIONS=_malloc,_free"
-    "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPU8,HEAPF32"
+    "-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8,HEAPF32"
 )
 set_target_properties(sfizz_web PROPERTIES
     OUTPUT_NAME sfizz

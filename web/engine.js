@@ -24,13 +24,24 @@ function getContext() {
 }
 
 /**
- * The address to download, for the address of a file that is shown on GitHub.
+ * The address to download, for the address of a file or a folder that is shown on GitHub.
  */
-export function downloadUrl(address, base = document.baseURI) {
-  const url = new URL(address, base);
+export function downloadUrl(address) {
+  const url = new URL(address, document.baseURI);
   const match = url.hostname === 'github.com'
-    && url.pathname.match(/^\/([^/]+\/[^/]+)\/(?:blob|raw)\/(.+)$/);
+    && url.pathname.match(/^\/([^/]+\/[^/]+)\/(?:blob|raw|tree)\/(.+)$/);
   return match ? new URL(`https://raw.githubusercontent.com/${match[1]}/${match[2]}`) : url;
+}
+
+/**
+ * The same for a folder, with the "/" that the addresses inside of it need.
+ */
+export function folderUrl(address) {
+  const url = downloadUrl(address);
+  if (!url.pathname.endsWith('/'))
+    url.pathname += '/';
+
+  return url;
 }
 
 // The files of sfizz are at /host/folder/file, so that "../" works in the SFZ files
@@ -54,7 +65,8 @@ export class Engine {
     this.context = context;
     this.requests = new Map();
     this.nextId = 0;
-    this.onvoices = null;
+    this.onvoices = null; // Called with the number of voices, when it changes
+    this.onfail = null; // Called with the error, when sfizz cannot play anymore
     this.node = new AudioWorkletNode(context, 'sfizz', {
       numberOfInputs: 0,
       outputChannelCount: [2],
@@ -63,7 +75,7 @@ export class Engine {
     this.volume = new GainNode(context);
     this.node.connect(this.volume).connect(context.destination);
     this.node.port.onmessage = ({ data }) => this.receive(data);
-    this.node.onprocessorerror = () => this.fail('sfizz stopped working');
+    this.node.onprocessorerror = () => this.fail(new Error('sfizz stopped working'));
   }
 
   receive({ id, result, error, voices }) {
@@ -80,11 +92,12 @@ export class Engine {
       request?.resolve(result);
   }
 
-  fail(message) {
+  fail(error) {
     for (const { reject } of this.requests.values())
-      reject(new Error(message));
+      reject(error);
 
     this.requests.clear();
+    this.onfail?.(error);
   }
 
   send(method, ...args) {

@@ -66,8 +66,7 @@ export class Keyboard {
   }
 
   movePointer(event) {
-    const key = event.target.closest?.('[data-note]')
-      && this.element.getRootNode().elementFromPoint(event.clientX, event.clientY)?.closest('[data-note]');
+    const key = this.element.getRootNode().elementFromPoint(event.clientX, event.clientY)?.closest('[data-note]');
     const note = key ? Number(key.dataset.note) : undefined;
     const previous = this.pointers.get(event.pointerId);
     if (this.pointers.has(event.pointerId) && note === previous)

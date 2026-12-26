@@ -9,25 +9,19 @@ It is a set of static files, so any host works, GitHub Pages included. No specia
 
 ## Add a player to a page
 
+Add the script once, and a `<sfizz-player>` for each example:
+
 ```html
 <script type="module" src="https://sfztools.github.io/sfizz-webaudio/sfizz-player.js"></script>
 
-<sfizz-player><pre>
-&lt;region&gt; sample=*saw cutoff=500 cutoff_cc1=6000
-</pre></sfizz-player>
-```
-
-Write `<` and `>` as `&lt;` and `&gt;`. Without JavaScript, the page shows the text of the `<pre>`.
-
-In Markdown, only the script is needed. The code blocks with the language `sfz-play` become players:
-
-````markdown
-```sfz-play
+<sfizz-player><textarea>
 <region> sample=*saw cutoff=500 cutoff_cc1=6000
+</textarea></sfizz-player>
 ```
-````
 
-Nothing is downloaded, other than the scripts, until the visitor presses Play or a key.
+The `<textarea>` lets you paste SFZ text as it is. Elsewhere, HTML takes `<region>` for a tag, so `<` has to be written `&lt;`.
+
+The visitor presses Start or a key of the keyboard to hear it. Only the scripts are downloaded before that.
 
 | Attribute | Description |
 | :--- | :--- |
@@ -36,9 +30,45 @@ Nothing is downloaded, other than the scripts, until the visitor presses Play or
 | `keys` | The lowest and the highest key to show, such as `36-60`. They are chosen from the instrument by default. |
 | `readonly` | Prevents the changes to the text. |
 
-`base` and `src` can be addresses on GitHub, such as `https://github.com/owner/repository/blob/main/instrument.sfz`. An address cannot be in the SFZ text itself, where `//` starts a comment.
+`base` and `src` can be the addresses that GitHub shows in the browser. For example, this plays samples from a repository:
 
-The player follows the light or dark [`color-scheme`](https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme) of the page.
+```html
+<sfizz-player base="https://github.com/studiorack/avl-drumkits/tree/main/Samples"><textarea>
+<region> sample=38-PearlSnare-5.flac
+</textarea></sfizz-player>
+```
+
+These addresses cannot be in the SFZ text itself, where `//` starts a comment.
+
+### In Markdown
+
+With the script in the page, the code blocks with the language `sfz-play` become players:
+
+````markdown
+```sfz-play
+<region> sample=*saw cutoff=500 cutoff_cc1=6000
+```
+````
+
+An example that needs attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
+
+```html
+<div><sfizz-player base="https://github.com/studiorack/avl-drumkits/tree/main/Samples"><textarea>
+<region> sample=38-PearlSnare-5.flac
+</textarea></sfizz-player></div>
+```
+
+### Appearance
+
+The player follows the light or dark [`color-scheme`](https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme) of the page. The CSS of the page can change its main color, with `sfizz-player { --accent: crimson; }`.
+
+## Link to an instrument
+
+No page is needed to share a whole instrument. Give the address of its SFZ file to the instrument player:
+
+```
+https://sfztools.github.io/sfizz-webaudio/player.html?sfz=https://github.com/studiorack/avl-drumkits/blob/main/Black_Pearl_5pc.sfz
+```
 
 ## Limits
 
@@ -74,6 +104,7 @@ npm test
 | `web/processor.js` | Runs sfizz on the audio thread |
 | `web/engine.js` | Downloads the files, and talks to the audio thread |
 | `web/sfizz-player.js` | The `<sfizz-player>` element |
+| `web/editor.js`, `web/keyboard.js`, `web/midi.js` | The SFZ text, the piano keyboard, and the MIDI devices of the player |
 | `web/index.html`, `web/player.html` | The two pages of the site |
 
 A change on `main` is published to GitHub Pages through the `www` branch.
