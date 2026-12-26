@@ -42,13 +42,20 @@ These addresses cannot be in the SFZ text itself, where `//` starts a comment.
 
 ### In Markdown
 
-With the script in the page, the code blocks with the language `sfz-play` become players:
+With the script in the page, code blocks with the language `sfz-play` become players (including those wrapped by Jekyll/Rouge, Prism, or MkDocs Material):
 
 ````markdown
 ```sfz-play
 <region> sample=*saw cutoff=500 cutoff_cc1=6000
 ```
 ````
+
+On sites with client-side navigation (such as MkDocs Material instant loading, VitePress, or Astro), import and call `upgradeCodeBlocks(root)` after each page swap:
+
+```js
+import { upgradeCodeBlocks } from 'https://sfztools.github.io/sfizz-webaudio/sfizz-player.js';
+upgradeCodeBlocks(document.querySelector('main'));
+```
 
 An example that needs attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
 
@@ -62,6 +69,69 @@ An example that needs attributes has to be in HTML. In MkDocs, put it inside a `
 
 The player follows the light or dark [`color-scheme`](https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme) of the page. The CSS of the page can change its main color, with `sfizz-player { --accent: crimson; }`.
 
+## Use from JavaScript
+
+### Controlling `<sfizz-player>`
+
+```js
+const player = document.querySelector('sfizz-player');
+player.addEventListener('load', ({ detail }) => console.log(detail.regions, detail.controls));
+player.addEventListener('keyswitch', ({ detail }) => console.log(detail.key, detail.name));
+player.addEventListener('error', ({ detail }) => console.error(detail));
+
+player.text = '<region> sample=*saw cutoff=1200';
+await player.start();
+player.press(60, 0.8);   // note (0–127), velocity (0–1)
+player.release(60);
+player.stop();
+```
+
+| Member / Event | Description |
+| :--- | :--- |
+| `player.text` | Get or set the SFZ text in the editor (reloads automatically if running). |
+| `player.ready` | `true` once the instrument has loaded. |
+| `player.engine` | The running [`Engine`](#using-engine-without-the-ui) instance, or `undefined`. |
+| `player.start()` | Starts the audio engine and loads the instrument; returns a `Promise`. |
+| `player.stop()` | Stops the engine and releases its audio worklet and MIDI listeners. |
+| `player.press(note, velocity?, source?)` | Triggers a note (`velocity` in `0–1`, default `0.8`). |
+| `player.release(note, source?, velocity?)` | Releases a note pressed with the same `source`. |
+| `player.receiveMidi(bytes)` | Handles a raw MIDI message such as `[0x90, 60, 100]`. |
+| `load` / `keyswitch` / `error` | `CustomEvent`s fired with the instrument description, `{ key, name }`, or `Error` in `event.detail`. |
+
+### Using `Engine` without the UI
+
+Import `Engine` directly to embed sfizz in your own Web Audio graph:
+
+```js
+import { Engine } from 'https://sfztools.github.io/sfizz-webaudio/engine.js';
+
+const engine = await Engine.create({ context, destination }); // both optional; pass destination: null to wire manually
+await engine.context.resume(); // call from a user gesture
+
+// Load from a URL (GitHub blob/raw URLs work too)
+const info = await engine.load('https://example.com/instrument.sfz', {
+  onprogress: ({ files, total, bytes }) => console.log(files, total, bytes),
+});
+
+// Or load inline SFZ text relative to a base folder
+await engine.load('https://example.com/samples/', {
+  text: '<region> sample=snare.flac',
+  keepFiles: true, // cache downloaded samples across reloads
+});
+
+engine.noteOn(60, 0.8);         // note: 0–127, velocity: 0–1
+engine.cc(1, 0.5);              // cc: 0–127, value: 0–1
+engine.pitchWheel(0.25);        // -1 to 1 (0 is center)
+engine.aftertouch(0.5);         // 0–1
+engine.polyAftertouch(60, 0.5); // note: 0–127, value: 0–1
+engine.noteOff(60, 0);          // note: 0–127, velocity: 0–1
+
+engine.volume.gain.value = 0.5; // GainNode connected to engine.node
+engine.close();
+```
+
+`Engine` exposes `onvoices`, `onkeyswitch`, and `onfail` callbacks, and `engine.load()` returns `{ loaded, regions, unknownOpcodes, keys, keyswitches, keyswitch, controls, missing }`.
+
 ## Link to an instrument
 
 No page is needed to share a whole instrument. Give the address of its SFZ file to the instrument player:
@@ -69,6 +139,15 @@ No page is needed to share a whole instrument. Give the address of its SFZ file 
 ```
 https://sfztools.github.io/sfizz-webaudio/player.html?sfz=https://github.com/studiorack/avl-drumkits/blob/main/Black_Pearl_5pc.sfz
 ```
+
+## Self-hosting
+
+The `https://sfztools.github.io/sfizz-webaudio/` URL tracks `main`. To pin a version or serve from your own host, copy the built files from `build/site` (or the `www` branch) into one folder:
+
+- **Engine only**: `engine.js`, `processor.js`, `sfizz.js`, `sfizz.wasm`
+- **With `<sfizz-player>`**: add `sfizz-player.js`, `sfizz-player.css`, `editor.js`, `keyboard.js`, `midi.js`
+
+(`index.html`, `player.html`, `player.js`, and `page.css` are only for the demo site.)
 
 ## Limits
 
