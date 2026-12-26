@@ -21,6 +21,7 @@ TEMPLATE.innerHTML = `
   <div class="bar">
     <button class="start" type="button">▶ Start</button>
     <span class="status" role="status"></span>
+    <span class="keyswitch" role="status"></span>
     <button class="midi" type="button" hidden>Connect MIDI</button>
     <label class="small">Velocity <input class="velocity" type="range" min="0.01" max="1" step="0.01" value="0.8"
       title="Velocity of the computer keys"></label>
@@ -158,6 +159,7 @@ export class SfizzPlayer extends HTMLElement {
     this.engine = engine;
     engine.context.resume();
     engine.onvoices = (voices) => { this.showStatus(`${voices} voice${voices === 1 ? '' : 's'}`); };
+    engine.onkeyswitch = (key) => this.showKeyswitch(key);
     engine.onfail = (error) => this.fail(error);
     this.updateVolume();
     // A change of the text can cancel the first load
@@ -195,6 +197,7 @@ export class SfizzPlayer extends HTMLElement {
     this.find('progress').hidden = true;
     this.find('.start').hidden = false;
     this.find('.start').disabled = false;
+    this.showKeyswitch(undefined);
     this.showStatus('');
     this.showProblems([]);
   }
@@ -231,11 +234,12 @@ export class SfizzPlayer extends HTMLElement {
     }
   }
 
-  showInstrument({ loaded, regions, keys, keyswitches, controls, unknownOpcodes, missing }) {
+  showInstrument({ loaded, regions, keys, keyswitches, keyswitch, controls, unknownOpcodes, missing }) {
     this.keyboard.draw(keys, keyswitches, this.range);
     for (const note of this.held.keys())
       this.keyboard.light(note, true);
 
+    this.showKeyswitch(keyswitch);
     this.showControls(controls);
     this.showStatus(`${regions} region${regions === 1 ? '' : 's'}`);
 
@@ -290,6 +294,11 @@ export class SfizzPlayer extends HTMLElement {
   // that does not use them
   mentions(cc) {
     return this.hasAttribute('src') || ![7, 10].includes(cc) || new RegExp(`cc${cc}(?!\\d)`).test(this.editor.text);
+  }
+
+  showKeyswitch(key) {
+    const name = this.keyboard.switchTo(key);
+    this.find('.keyswitch').textContent = name ? `Keyswitch: ${name}` : '';
   }
 
   showStatus(text) {
