@@ -119,9 +119,15 @@ export class Keyboard {
 
       const text = document.createElement('span');
       text.className = 'label';
-      text.textContent = label || (note % 12 === 0 ? noteName(note) : '');
+      text.textContent = label ?? '';
       const shortcut = document.createElement('kbd');
       key.append(text, shortcut);
+      if (note % 12 === 0) {
+        const octave = document.createElement('span');
+        octave.className = 'octave';
+        octave.textContent = noteName(note);
+        key.append(octave);
+      }
       // The black keys are inside of the white ones on their left
       (isBlack(note) ? this.element.lastElementChild : this.element).append(key);
       this.keys.set(note, { key, shortcut });
