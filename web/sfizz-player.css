@@ -42,6 +42,7 @@
   caret-color: var(--front);
 }
 .editor textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.editor textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .comment { color: var(--quiet); font-style: italic; }
 .header { color: light-dark(#8250df, #dcbdfb); font-weight: 600; }
 .directive { color: light-dark(#cf222e, #f47067); }

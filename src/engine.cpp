@@ -9,7 +9,6 @@
 #include <array>
 #include <cstdlib>
 #include <string>
-#include <vector>
 
 namespace {
 
@@ -19,19 +18,23 @@ struct Engine {
     sfizz_synth_t* synth { nullptr };
     sfizz_client_t* client { nullptr };
     sfizz_file_source_t* files { nullptr };
-    std::array<std::vector<float>, 2> output { std::vector<float>(blockSize), std::vector<float>(blockSize) };
+    std::array<std::array<float, blockSize>, 2> output {};
     std::string text; // Backs the strings given to JavaScript
     std::string reply;
 };
 
 Engine engine;
 
-void appendReply(void*, int, const char*, const char* sig, const sfizz_arg_t* args)
+void storeReply(void*, int, const char*, const char* sig, const sfizz_arg_t* args)
 {
+    if (!sig || !sig[0])
+        return;
+
     engine.reply.assign(1, sig[0]);
     switch (sig[0]) {
     case 's':
-        engine.reply += args[0].s;
+        if (args[0].s)
+            engine.reply += args[0].s;
         break;
     case 'i':
         engine.reply += std::to_string(args[0].i);
@@ -58,7 +61,7 @@ EMSCRIPTEN_KEEPALIVE void engine_create(float sampleRate)
     engine.synth = sfizz_create_synth();
     engine.client = sfizz_create_client(nullptr);
     engine.files = sfizz_create_memory_file_source();
-    sfizz_set_receive_callback(engine.client, &appendReply);
+    sfizz_set_receive_callback(engine.client, &storeReply);
     sfizz_set_sample_rate(engine.synth, sampleRate);
     sfizz_set_samples_per_block(engine.synth, blockSize);
 }

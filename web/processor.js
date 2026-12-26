@@ -16,31 +16,31 @@ class SfizzProcessor extends AudioWorkletProcessor {
     this.voices = 0;
     this.closed = false;
     this.ready = this.start(processorOptions.wasm);
+    // Avoid unhandled rejections if startup fails before any message arrives
+    this.ready.catch(() => {});
     this.port.onmessage = ({ data }) => this.receive(data);
   }
 
   async start(wasm) {
-    this.sfizz = await createSfizz({
-      // There is no fetch() here, so the page sends the bytes
-      instantiateWasm: (imports, done) => {
-        const module = new WebAssembly.Module(wasm);
-        done(new WebAssembly.Instance(module, imports), module);
-        return {};
-      },
-    });
+    this.sfizz = await createSfizz({ wasmBinary: new Uint8Array(wasm) });
     this.sfizz._engine_create(sampleRate);
-    this.output = [0, 1].map((channel) => this.sfizz._engine_output(channel));
+    this.output = [0, 1].map((channel) => this.sfizz._engine_output(channel) / Float32Array.BYTES_PER_ELEMENT);
     this.running = true;
   }
 
   async receive({ id, method, args }) {
+    if (method === 'close') {
+      this.closed = true;
+      return;
+    }
+
     try {
       await this.ready;
       const result = this[method](...args);
       if (id !== undefined)
         this.port.postMessage({ id, result });
     } catch (error) {
-      this.port.postMessage({ id, error: String(error) });
+      this.port.postMessage({ id, error: error?.message ?? String(error) });
     }
   }
 
@@ -58,9 +58,12 @@ class SfizzProcessor extends AudioWorkletProcessor {
     if (!pointer)
       throw new Error('Not enough memory for the samples');
 
-    sfizz.HEAPU8.set(bytes, pointer);
-    sfizz.ccall('engine_add_file', null, ['string', 'number', 'number'], [path, pointer, bytes.length]);
-    sfizz._free(pointer);
+    try {
+      sfizz.HEAPU8.set(bytes, pointer);
+      sfizz.ccall('engine_add_file', null, ['string', 'number', 'number'], [path, pointer, bytes.length]);
+    } finally {
+      sfizz._free(pointer);
+    }
   }
 
   remove(paths) {
@@ -123,7 +126,6 @@ class SfizzProcessor extends AudioWorkletProcessor {
   pitchWheel(value) { this.sfizz._engine_pitch_wheel(value); }
   aftertouch(value) { this.sfizz._engine_aftertouch(value); }
   polyAftertouch(note, value) { this.sfizz._engine_poly_aftertouch(note, value); }
-  close() { this.closed = true; }
 
   process(inputs, [output]) {
     if (this.closed)
@@ -133,10 +135,10 @@ class SfizzProcessor extends AudioWorkletProcessor {
       return true;
 
     this.sfizz._engine_render();
-    output.forEach((channel, index) => {
-      const start = this.output[index] / Float32Array.BYTES_PER_ELEMENT;
-      channel.set(this.sfizz.HEAPF32.subarray(start, start + BLOCK_SIZE));
-    });
+    for (let index = 0; index < output.length; index++) {
+      const start = this.output[index];
+      output[index].set(this.sfizz.HEAPF32.subarray(start, start + BLOCK_SIZE));
+    }
 
     const voices = this.sfizz._engine_num_voices();
     if (voices !== this.voices) {

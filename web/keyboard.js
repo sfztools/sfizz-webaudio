@@ -39,6 +39,7 @@ export class Keyboard {
   constructor(element, press, release) {
     this.element = element;
     this.keys = new Map();
+    this.switches = new Map();
     this.start = 60; // The note of the first computer key
     this.names = COMPUTER_KEYS.map(([, name]) => name);
     this.pointers = new Map();
@@ -80,8 +81,8 @@ export class Keyboard {
     if (note !== undefined) {
       // Louder towards the bottom of the key
       const { top, height } = key.getBoundingClientRect();
-      const velocity = 0.2 + 0.8 * (event.clientY - top) / (0.9 * height);
-      this.press(note, Math.min(1, velocity), source);
+      const velocity = Math.min(1, Math.max(0.01, 0.2 + 0.8 * (event.clientY - top) / (0.9 * height)));
+      this.press(note, velocity, source);
     }
   }
 
@@ -95,14 +96,15 @@ export class Keyboard {
   /**
    * Draw the keys.
    *
-   * @param {{ key, label }[]} playable the keys which make a sound
-   * @param {{ key, label }[]} keyswitches
-   * @param {[number, number]} range the keys to show, chosen from the others if missing
+   * @param {{ key: number, label?: string }[]} playable the keys which make a sound
+   * @param {{ key: number, label?: string }[]} keyswitches
+   * @param {[number, number]} [range] the keys to show, chosen from the others if missing
+   * @param {{ keepStart?: boolean }} [options]
    */
-  draw(playable, keyswitches, range) {
+  draw(playable, keyswitches, range, { keepStart = false } = {}) {
     const sounding = new Map(playable.map(({ key, label }) => [key, label]));
     this.switches = new Map(keyswitches.map(({ key, label }) => [key, label]));
-    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys(), ...this.switches.keys()]);
+    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys()], [...this.switches.keys()]);
 
     this.low = isBlack(low) ? low - 1 : low;
     this.high = isBlack(high) ? high + 1 : high;
@@ -133,14 +135,30 @@ export class Keyboard {
       this.keys.set(note, { key, shortcut });
     }
 
-    this.moveTo(this.bestStart([...sounding.keys()]));
+    if (keepStart)
+      this.showNames();
+    else
+      this.moveTo(this.bestStart([...sounding.keys()]));
   }
 
-  static chooseRange(keys) {
-    const low = Math.min(...keys);
-    const high = Math.max(...keys);
-    if (keys.length === 0 || high - low > 72)
+  static chooseRange(keys, keyswitches = []) {
+    const all = [...keys, ...keyswitches];
+    if (all.length === 0)
       return [36, 96];
+
+    const low = Math.min(...all);
+    const high = Math.max(...all);
+    if (high - low > 72) {
+      if (keyswitches.length === 0)
+        return [36, 96];
+
+      const switchLow = Math.min(...keyswitches);
+      const switchHigh = Math.max(...keyswitches);
+      return [
+        switchLow < 36 ? 12 * Math.floor(switchLow / 12) : 36,
+        switchHigh > 96 ? Math.min(127, 12 * Math.ceil((switchHigh + 1) / 12) - 1) : 96,
+      ];
+    }
 
     // Whole octaves, and two of them at least
     const first = 12 * Math.floor(low / 12);

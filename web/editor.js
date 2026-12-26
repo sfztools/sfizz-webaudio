@@ -4,7 +4,7 @@
 // <pre> which shows the same text with colors.
 
 export function dedent(text) {
-  const lines = text.replace(/\t/g, '  ').split('\n');
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\t/g, '  ').split('\n');
   while (lines.length && !lines[0].trim())
     lines.shift();
 
@@ -57,6 +57,11 @@ export class Editor {
 
   get text() {
     return this.area.value;
+  }
+
+  set text(value) {
+    this.area.value = value;
+    this.showColors();
   }
 
   showColors() {
