@@ -142,7 +142,7 @@ export class Engine {
       ? await this.download(url, signal)
       : new TextEncoder().encode(text).buffer;
     signal.throwIfAborted();
-    await this.request('write', [main, data], [data]);
+    await this.request('add', [main, data], [data]);
 
     // An included file can need others, so load again after each round
     for (;;) {
@@ -159,7 +159,7 @@ export class Engine {
           try {
             const file = await this.download(urlOfPath(path, url.protocol), signal);
             progress.bytes += file.byteLength;
-            await this.request('write', [path, file], [file]);
+            await this.request('add', [path, file], [file]);
             downloaded.push(path);
           } catch (error) {
             signal.throwIfAborted();

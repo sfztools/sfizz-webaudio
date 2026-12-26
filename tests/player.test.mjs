@@ -40,7 +40,7 @@ const files = {
   '/samples.html': page(`<sfizz-player base="/library"><textarea>
     <control> default_path=Samples\\
 
-    <region> key=60 sample=level #1.wav
+    <region> key=60 sample=nowhere/../level #1.wav
     <region> key=62 sample=absent.wav</textarea></sfizz-player>`),
   '/unescaped.html': page('<sfizz-player><pre><region> sample=*sine</pre></sfizz-player>'),
   '/library.html': page('<sfizz-player src="/library/Programs/main.sfz"></sfizz-player>'),
@@ -48,6 +48,12 @@ const files = {
     <global> sw_lokey=36 sw_hikey=38 sw_default=36 lokey=48 hikey=72
     <region> sw_last=36 sw_label=Sine sample=*sine
     <region> sw_last=38 sample=*saw</textarea></sfizz-player>`),
+  '/reload.html': page(`<sfizz-player base="/library/Samples"><textarea>
+    <global> sw_lokey=36 sw_hikey=38 sw_default=36 lokey=48 hikey=70 cutoff=9000 cutoff_cc20=100
+    <region> sw_last=36 sw_label=First sample=*silence
+    <group> sw_last=38 sw_label=Second sample=*saw seq_length=2
+    <region> seq_position=1
+    <region> seq_position=2 volume=-40</textarea></sfizz-player>`),
   '/two.html': page('<sfizz-player>&lt;region&gt; sample=*sine</sfizz-player>'.repeat(2)),
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
@@ -161,6 +167,32 @@ test('loads the text again when it changes', async () => {
   await player.locator('textarea').press('z');
   assert.match(await player.locator('textarea').inputValue(), /z/);
   assert.doesNotMatch(await status.textContent(), /voice/);
+  await tab.close();
+});
+
+test('keeps the keyswitch, the round robin and the controls when the text changes', async () => {
+  const { tab, player, status } = await start('reload.html');
+  const play = async () => {
+    await tab.keyboard.down('z');
+    await waitForText(status, '1 voice');
+    const level = await peak(player);
+    await tab.keyboard.up('z');
+    await waitForText(status, '0 voices');
+    return level;
+  };
+  await player.locator('[data-note="38"]').click({ position: { x: 20, y: 120 } });
+  await player.locator('.controls input').fill('0.25');
+  assert.ok(await play() > 0.01);
+
+  // The new sample takes several loads, before and after its download
+  const area = player.locator('.editor textarea');
+  await area.fill(`${await area.inputValue()}\n<region> sw_last=38 key=71 sample=level #1.wav`);
+  await waitForText(status, '4 regions');
+  await waitForText(player.locator('.keyswitch'), 'Second');
+  assert.equal(await player.locator('.controls input').inputValue(), '0.25');
+  await area.press('Escape');
+  const second = await play();
+  assert.ok(second > 1e-5 && second < 0.01, `the quiet region plays, at ${second}`);
   await tab.close();
 });
 
