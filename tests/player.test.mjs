@@ -44,6 +44,10 @@ const files = {
     <region> key=62 sample=absent.wav</textarea></sfizz-player>`),
   '/unescaped.html': page('<sfizz-player><pre><region> sample=*sine</pre></sfizz-player>'),
   '/library.html': page('<sfizz-player src="/library/Programs/main.sfz"></sfizz-player>'),
+  '/keyswitches.html': page(`<sfizz-player><textarea>
+    <global> sw_lokey=36 sw_hikey=38 sw_default=36 lokey=48 hikey=72
+    <region> sw_last=36 sw_label=Sine sample=*sine
+    <region> sw_last=38 sample=*saw</textarea></sfizz-player>`),
   '/two.html': page('<sfizz-player>&lt;region&gt; sample=*sine</sfizz-player>'.repeat(2)),
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
@@ -128,6 +132,22 @@ test('plays with MIDI messages', async () => {
 test('only shows the controls that the example uses', async () => {
   const { tab, player } = await start('saw.html');
   assert.deepEqual(await player.locator('.controls span').allTextContents(), ['CC 20']);
+  await tab.close();
+});
+
+test('shows the current keyswitch', async () => {
+  const { tab, player } = await start('keyswitches.html');
+  const current = player.locator('.current');
+  await waitForText(player.locator('.keyswitch'), 'Keyswitch: Sine');
+  assert.equal(await current.getAttribute('data-note'), '36');
+  await player.locator('[data-note="38"]').click({ position: { x: 20, y: 120 } });
+  // Named by its key, without a label
+  await waitForText(player.locator('.keyswitch'), 'Keyswitch: D2');
+  assert.equal(await current.getAttribute('data-note'), '38');
+  // The other keys do not change it
+  await tab.keyboard.press('z');
+  await waitForText(player.locator('.status'), 'voice');
+  assert.equal(await current.getAttribute('data-note'), '38');
   await tab.close();
 });
 

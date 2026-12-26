@@ -66,6 +66,7 @@ export class Engine {
     this.requests = new Map();
     this.nextId = 0;
     this.onvoices = null; // Called with the number of voices, when it changes
+    this.onkeyswitch = null; // Called with the key of the current keyswitch, when it changes
     this.onfail = null; // Called with the error, when sfizz cannot play anymore
     this.node = new AudioWorkletNode(context, 'sfizz', {
       numberOfInputs: 0,
@@ -78,9 +79,13 @@ export class Engine {
     this.node.onprocessorerror = () => this.fail(new Error('sfizz stopped working'));
   }
 
-  receive({ id, result, error, voices }) {
+  receive({ id, result, error, voices, keyswitch }) {
     if (voices !== undefined) {
       this.onvoices?.(voices);
+      return;
+    }
+    if (keyswitch !== undefined) {
+      this.onkeyswitch?.(keyswitch);
       return;
     }
 

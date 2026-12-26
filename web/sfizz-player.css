@@ -49,6 +49,7 @@
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; }
 .status { flex: 1; min-width: 8em; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.keyswitch:empty { display: none; }
 .small { display: flex; align-items: center; gap: 6px; color: var(--quiet); font-size: 12px; }
 .small input { width: 80px; }
 input[type=range] { accent-color: var(--accent); }
@@ -118,6 +119,9 @@ progress { display: block; width: 100%; height: 4px; accent-color: var(--accent)
 .black.silent { background: #70777e; }
 .white.switch { background: #ffe2a8; }
 .black.switch { background: #8a6418; }
+.white.current { background: #f5a623; }
+.black.current { background: #d98200; }
+.current > .label { font-weight: 700; opacity: 1; }
 .white.on { background: #7dbbf5; }
 .black.on { background: #2f81d0; }
 .label {

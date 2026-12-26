@@ -93,12 +93,14 @@ class SfizzProcessor extends AudioWorkletProcessor {
   describe() {
     const keys = this.query('/key/slots') ?? [];
     const keyswitches = this.query('/sw/last/slots') ?? [];
+    this.keyswitch = this.query('/sw/last/current');
     return {
       loaded: this.loaded,
       regions: this.sfizz._engine_num_regions(),
       unknownOpcodes: this.list('engine_unknown_opcodes', ','),
       keys: keys.map((key) => ({ key, label: this.query(`/key${key}/label`) })),
       keyswitches: keyswitches.map((key) => ({ key, label: this.query(`/sw/last/${key}/label`) })),
+      keyswitch: this.keyswitch,
       controls: (this.query('/cc/slots') ?? []).map((cc) => ({
         cc,
         label: this.query(`/cc${cc}/label`),
@@ -110,7 +112,15 @@ class SfizzProcessor extends AudioWorkletProcessor {
 
   // Playing
 
-  noteOn(note, velocity) { this.sfizz._engine_note_on(note, velocity); }
+  noteOn(note, velocity) {
+    this.sfizz._engine_note_on(note, velocity);
+    const keyswitch = this.query('/sw/last/current');
+    if (keyswitch !== this.keyswitch) {
+      this.keyswitch = keyswitch;
+      this.port.postMessage({ keyswitch });
+    }
+  }
+
   noteOff(note, velocity) { this.sfizz._engine_note_off(note, velocity); }
   cc(cc, value) { this.sfizz._engine_cc(cc, value); }
   pitchWheel(value) { this.sfizz._engine_pitch_wheel(value); }

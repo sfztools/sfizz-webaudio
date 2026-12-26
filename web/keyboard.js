@@ -101,8 +101,8 @@ export class Keyboard {
    */
   draw(playable, keyswitches, range) {
     const sounding = new Map(playable.map(({ key, label }) => [key, label]));
-    const switches = new Map(keyswitches.map(({ key, label }) => [key, label]));
-    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys(), ...switches.keys()]);
+    this.switches = new Map(keyswitches.map(({ key, label }) => [key, label]));
+    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys(), ...this.switches.keys()]);
 
     this.low = isBlack(low) ? low - 1 : low;
     this.high = isBlack(high) ? high + 1 : high;
@@ -112,9 +112,9 @@ export class Keyboard {
       const key = document.createElement('div');
       key.dataset.note = note;
       key.className = isBlack(note) ? 'key black' : 'key white';
-      key.classList.toggle('silent', !sounding.has(note) && !switches.has(note));
-      key.classList.toggle('switch', switches.has(note));
-      const label = switches.get(note) || sounding.get(note);
+      key.classList.toggle('silent', !sounding.has(note) && !this.switches.has(note));
+      key.classList.toggle('switch', this.switches.has(note));
+      const label = this.switches.get(note) || sounding.get(note);
       key.title = label ? `${noteName(note)}: ${label}` : noteName(note);
 
       const text = document.createElement('span');
@@ -174,6 +174,16 @@ export class Keyboard {
   showNames() {
     for (const [note, { shortcut }] of this.keys)
       shortcut.textContent = this.names[note - this.start] ?? '';
+  }
+
+  /**
+   * Mark the current keyswitch, and return its name, or undefined if there is none.
+   */
+  switchTo(note) {
+    for (const [other, { key }] of this.keys)
+      key.classList.toggle('current', other === note && this.switches.has(note));
+
+    return this.switches.has(note) ? this.switches.get(note) || noteName(note) : undefined;
   }
 
   light(note, on) {
