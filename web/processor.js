@@ -45,8 +45,8 @@ class SfizzProcessor extends AudioWorkletProcessor {
   }
 
   // Call a function of engine.cpp which returns a list
-  list(name, separator) {
-    return this.sfizz.ccall(name, 'string').split(separator).filter(Boolean);
+  list(name) {
+    return this.sfizz.ccall(name, 'string').split('\n').filter(Boolean);
   }
 
   // Loading
@@ -74,7 +74,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
   // Returns the files that were missing. The instrument is only complete without any.
   load(path) {
     this.loaded = this.sfizz.ccall('engine_load', 'boolean', ['string'], [path]);
-    return this.list('engine_missing_files', '\n');
+    return this.list('engine_missing_files');
   }
 
   // The reply of sfizz to an OSC message, or undefined
@@ -97,7 +97,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
     return {
       loaded: this.loaded,
       regions: this.sfizz._engine_num_regions(),
-      unknownOpcodes: this.list('engine_unknown_opcodes', ','),
+      unknownOpcodes: this.list('engine_unknown_opcodes'),
       keys: keys.map((key) => ({ key, label: this.query(`/key${key}/label`) })),
       keyswitches: keyswitches.map((key) => ({ key, label: this.query(`/sw/last/${key}/label`) })),
       keyswitch: this.keyswitch,
