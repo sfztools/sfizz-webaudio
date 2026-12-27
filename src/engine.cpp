@@ -7,7 +7,6 @@
 #include <sfizz.h>
 #include <emscripten/emscripten.h>
 #include <array>
-#include <cstdlib>
 #include <string>
 
 namespace {
@@ -24,6 +23,36 @@ struct Engine {
 };
 
 Engine engine;
+
+/**
+ * A count in the instrument of the last load, such as "/num_regions".
+ */
+int queryCount(const char* path)
+{
+    sfizz_value_t value = sfizz_value_int(0);
+    sfizz_query_instrument(engine.synth, path, &value);
+    return value.i;
+}
+
+/**
+ * List numbered texts of the last load, one per line, such as "/missing_file0",
+ * "/missing_file1" and so on for the prefix "/missing_file".
+ */
+const char* queryList(const char* countPath, const std::string& prefix)
+{
+    engine.text.clear();
+    const int count = queryCount(countPath);
+    for (int i = 0; i < count; ++i) {
+        sfizz_value_t value;
+        const std::string path = prefix + std::to_string(i);
+        if (sfizz_query_instrument(engine.synth, path.c_str(), &value) && value.type == 's') {
+            engine.text += value.s;
+            engine.text += '\n';
+        }
+    }
+
+    return engine.text.c_str();
+}
 
 void storeReply(void*, int, const char*, const char* sig, const sfizz_arg_t* args)
 {
@@ -86,22 +115,15 @@ EMSCRIPTEN_KEEPALIVE bool engine_load(const char* path)
  */
 EMSCRIPTEN_KEEPALIVE const char* engine_missing_files()
 {
-    engine.text.clear();
-    const int count = static_cast<int>(sfizz_get_num_missing_files(engine.synth));
-    for (int i = 0; i < count; ++i) {
-        engine.text += sfizz_get_missing_file(engine.synth, i);
-        engine.text += '\n';
-    }
-
-    return engine.text.c_str();
+    return queryList("/num_missing_files", "/missing_file");
 }
 
+/**
+ * List the opcodes of the last load that sfizz does not know, one per line.
+ */
 EMSCRIPTEN_KEEPALIVE const char* engine_unknown_opcodes()
 {
-    char* opcodes = sfizz_get_unknown_opcodes(engine.synth);
-    engine.text = opcodes ? opcodes : "";
-    std::free(opcodes);
-    return engine.text.c_str();
+    return queryList("/num_unknown_opcodes", "/unknown_opcode");
 }
 
 /**
@@ -115,7 +137,22 @@ EMSCRIPTEN_KEEPALIVE const char* engine_query(const char* path)
     return engine.reply.c_str();
 }
 
-EMSCRIPTEN_KEEPALIVE int engine_num_regions() { return sfizz_get_num_regions(engine.synth); }
+/**
+ * Count the regions that can play. sfizz also counts the ones whose sample is missing.
+ */
+EMSCRIPTEN_KEEPALIVE int engine_num_regions()
+{
+    int playable = 0;
+    const int count = queryCount("/num_regions");
+    for (int i = 0; i < count; ++i) {
+        const std::string path = "/region" + std::to_string(i) + "/enabled";
+        if (engine_query(path.c_str())[0] == 'T')
+            ++playable;
+    }
+
+    return playable;
+}
+
 EMSCRIPTEN_KEEPALIVE int engine_num_voices() { return sfizz_get_num_active_voices(engine.synth); }
 EMSCRIPTEN_KEEPALIVE void engine_note_on(int note, float velocity) { sfizz_send_hd_note_on(engine.synth, 0, note, velocity); }
 EMSCRIPTEN_KEEPALIVE void engine_note_off(int note, float velocity) { sfizz_send_hd_note_off(engine.synth, 0, note, velocity); }
