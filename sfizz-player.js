@@ -1,0 +1,673 @@
+// SPDX-License-Identifier: MIT
+
+// <sfizz-player> shows and plays an SFZ instrument. See README.md.
+
+import { Editor, dedent } from './editor.js';
+import { Engine, downloadUrl, folderUrl } from './engine.js';
+import { Keyboard, offsetOfKey } from './keyboard.js';
+import { connectMidi, midiAllowed, midiSupported } from './midi.js';
+
+const USUAL_CONTROLS = { 1: 'Modulation', 7: 'Volume', 10: 'Pan', 11: 'Expression', 64: 'Sustain pedal' };
+const RELOAD_DELAY = 400; // After the last change of the text, in milliseconds
+const ALL_KEYS = Array.from({ length: 128 }, (_, key) => ({ key }));
+
+const TEMPLATE = document.createElement('template');
+TEMPLATE.innerHTML = `
+<link rel="stylesheet" href="${new URL('sfizz-player.css', import.meta.url)}">
+<section class="player">
+  <div class="editor" hidden>
+    <pre aria-hidden="true"></pre>
+    <textarea aria-label="SFZ text" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  </div>
+  <div class="bar">
+    <button class="start" type="button">▶ Start</button>
+    <span class="status" role="status"></span>
+    <span class="keyswitch" role="status"></span>
+    <button class="midi" type="button" hidden>Connect MIDI</button>
+    <label class="small">Velocity <input class="velocity" type="range" min="0.01" max="1" step="0.01" value="0.8"
+      title="Velocity of the computer keys"></label>
+    <label class="small">Volume <input class="volume" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+  </div>
+  <progress hidden></progress>
+  <ul class="problems" hidden></ul>
+  <div class="controls" hidden></div>
+  <div class="board">
+    <button class="down" type="button" aria-label="Computer keys one octave down">‹</button>
+    <div class="keyboard" role="group" aria-label="Keyboard"></div>
+    <button class="up" type="button" aria-label="Computer keys one octave up">›</button>
+  </div>
+</section>`;
+
+const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+
+function isTyping(event) {
+  const target = event.composedPath()[0];
+  if (target.isContentEditable || target.matches?.('textarea, select'))
+    return true;
+
+  return target.matches?.('input') && !['range', 'button', 'checkbox', 'radio'].includes(target.type);
+}
+
+export class SfizzPlayer extends HTMLElement {
+  static observedAttributes = ['base', 'keys', 'readonly', 'src'];
+
+  // The player which gets the computer keys and the MIDI messages
+  static #active;
+  // The same function for all the players, so that each message is only heard once
+  static #receiveMidi = ({ data }) => SfizzPlayer.#active?.receiveMidi(data);
+
+  static #activate(player) {
+    if (SfizzPlayer.#active === player)
+      return;
+
+    // The end of these notes would go to the other player
+    SfizzPlayer.#active?.#releaseHeld('', { force: true });
+    SfizzPlayer.#active = player;
+  }
+
+  static #installListeners() {
+    document.addEventListener('keydown', (event) => {
+      // The other shortcuts of the page keep working until a player starts
+      if (!SfizzPlayer.#active?.#engine || event.ctrlKey || event.metaKey || event.altKey || isTyping(event))
+        return;
+
+      if (event.repeat ? offsetOfKey(event.code) >= 0 : SfizzPlayer.#active.#keyDown(event.code))
+        event.preventDefault();
+    });
+    document.addEventListener('keyup', (event) => SfizzPlayer.#active?.#keyUp(event.code));
+    window.addEventListener('blur', () => SfizzPlayer.#active?.#releaseHeld('key'));
+  }
+
+  static {
+    if (!customElements.get('sfizz-player'))
+      SfizzPlayer.#installListeners();
+  }
+
+  #find;
+  #engine;
+  #starting;
+  #startToken;
+  #loading;
+  #reloading;
+  #ready = false; // Whether the instrument is loaded, and can play
+  #held = new Map(); // The sources which hold each note
+  #sliders = new Map();
+  #keyboard;
+  #editor;
+  #pendingText;
+  #description;
+  #keyswitch;
+  #disconnectMidi;
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' }).append(TEMPLATE.content.cloneNode(true));
+    this.#find = (selector) => this.shadowRoot.querySelector(selector);
+  }
+
+  /**
+   * The underlying audio engine while the player is running, or undefined.
+   *
+   * @returns {Engine | undefined}
+   */
+  get engine() {
+    return this.#engine;
+  }
+
+  /**
+   * Whether the instrument is loaded and ready to play.
+   *
+   * @returns {boolean}
+   */
+  get ready() {
+    return this.#ready;
+  }
+
+  /**
+   * The SFZ text shown in the editor.
+   *
+   * @returns {string}
+   */
+  get text() {
+    if (this.#editor)
+      return this.#editor.text;
+
+    return this.#pendingText ?? dedent(this.textContent);
+  }
+
+  /**
+   * Update the SFZ text in the editor and reload if running.
+   *
+   * @param {string} value
+   */
+  set text(value) {
+    const next = String(value);
+    if (!this.#editor) {
+      this.#pendingText = next;
+      return;
+    }
+
+    this.#editor.text = next;
+    this.#reloadSoon();
+  }
+
+  connectedCallback() {
+    // The text of the element may not be there while the page loads
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', () => { if (this.isConnected) this.#build(); }, { once: true });
+    else
+      this.#build();
+  }
+
+  #build() {
+    if (this.#keyboard)
+      return;
+
+    const initialText = this.#pendingText ?? dedent(this.textContent);
+    this.#pendingText = undefined;
+    this.#keyboard = new Keyboard(this.#find('.keyboard'),
+      (...args) => this.press(...args), (...args) => this.release(...args));
+    this.#editor = new Editor(this.#find('.editor'), initialText, () => this.#reloadSoon());
+    this.#find('.start').addEventListener('click', () => this.start());
+    this.#find('.midi').addEventListener('click', () => this.#connectMidi());
+    this.#find('.down').addEventListener('click', () => this.#shift(-12));
+    this.#find('.up').addEventListener('click', () => this.#shift(12));
+    this.#find('.volume').addEventListener('input', () => this.#updateVolume());
+    // On touch screens, the sound can only start at the end of a touch
+    for (const type of ['pointerdown', 'pointerup', 'focusin']) {
+      this.shadowRoot.addEventListener(type, () => {
+        SfizzPlayer.#activate(this);
+        if (this.#engine?.context.state === 'suspended')
+          this.#engine.context.resume();
+      });
+    }
+    this.#applyAttributes();
+
+    // The browser takes a header such as <region> for an HTML tag
+    if ([...this.querySelectorAll('*')].some((element) => element instanceof HTMLUnknownElement))
+      this.#showProblems(['The headers of the SFZ text are lost. Put the text in a <textarea>, or write &lt; instead of <.']);
+  }
+
+  disconnectedCallback() {
+    // The element may only be moving to another place of the page
+    queueMicrotask(() => {
+      if (!this.isConnected) {
+        if (SfizzPlayer.#active === this)
+          SfizzPlayer.#active = undefined;
+
+        this.stop();
+      }
+    });
+  }
+
+  attributeChangedCallback(name, previous, value) {
+    if (!this.#keyboard || previous === value)
+      return;
+
+    if (name === 'readonly') {
+      this.#find('.editor textarea').readOnly = this.hasAttribute('readonly');
+      return;
+    }
+    if (name === 'keys') {
+      this.#redrawKeyboard({ keepStart: Boolean(this.#description) });
+      return;
+    }
+
+    this.stop();
+    this.#applyAttributes();
+  }
+
+  #applyAttributes() {
+    this.#find('.editor').hidden = this.hasAttribute('src');
+    this.#find('.editor textarea').readOnly = this.hasAttribute('readonly');
+    this.#redrawKeyboard();
+  }
+
+  #redrawKeyboard({ keepStart = false } = {}) {
+    const keys = this.#description?.keys ?? ALL_KEYS;
+    const keyswitches = this.#description?.keyswitches ?? [];
+    this.#keyboard.draw(keys, keyswitches, this.#range, { keepStart });
+    for (const note of this.#held.keys())
+      this.#keyboard.light(note, true);
+
+    if (this.#keyswitch !== undefined)
+      this.#keyboard.switchTo(this.#keyswitch);
+  }
+
+  // "keys" is the lowest and the highest key to show, such as "36-60"
+  get #range() {
+    const match = this.getAttribute('keys')?.match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
+    const range = match && match.slice(1).map(Number);
+    return range && range[0] < range[1] && range[1] < 128 ? range : undefined;
+  }
+
+  // Starting and loading
+
+  /**
+   * Start the audio engine and load the instrument.
+   *
+   * @returns {Promise<void>}
+   */
+  start() {
+    SfizzPlayer.#activate(this);
+    if (!this.#starting) {
+      const token = {};
+      this.#startToken = token;
+      this.#starting = this.#startEngine(token).catch((error) => {
+        if (this.#startToken === token)
+          this.#fail(error);
+      });
+    }
+    return this.#starting;
+  }
+
+  #fail(error) {
+    this.stop();
+    this.#showProblems([error.message]);
+    this.dispatchEvent(new CustomEvent('error', { detail: error }));
+  }
+
+  #reloadSoon() {
+    clearTimeout(this.#reloading);
+    const engine = this.#engine;
+    if (engine) {
+      this.#reloading = setTimeout(() => {
+        if (this.#engine === engine) {
+          this.#load().catch((error) => {
+            if (this.#engine === engine)
+              this.#fail(error);
+          });
+        }
+      }, RELOAD_DELAY);
+    }
+  }
+
+  async #startEngine(token) {
+    this.#find('.start').disabled = true;
+    this.#showStatus('Loading…');
+    const engine = await Engine.create();
+    if (!this.isConnected || this.#startToken !== token) {
+      engine.close();
+      return;
+    }
+
+    this.#engine = engine;
+    engine.context.resume();
+    engine.onvoices = (voices) => { this.#showStatus(`${voices} voice${voices === 1 ? '' : 's'}`); };
+    engine.onkeyswitch = (key) => this.#showKeyswitch(key);
+    engine.onfail = (error) => {
+      if (this.#engine === engine)
+        this.#fail(error);
+    };
+    this.#updateVolume();
+
+    // A change of the text can cancel the first load; wait for whichever load replaces it
+    let loaded = await this.#load();
+    while (!loaded) {
+      if (this.#engine !== engine)
+        return;
+
+      loaded = await this.#loading;
+    }
+
+    if (this.#engine !== engine)
+      return;
+
+    this.#ready = true;
+    this.#find('.start').hidden = true;
+    this.#find('.midi').hidden = !midiSupported();
+    // Play the key which started the player
+    for (const [note, { velocity, sources }] of this.#held) {
+      engine.noteOn(note, velocity);
+      if (sources.size === 0)
+        setTimeout(() => this.release(note), 300);
+    }
+
+    if (await midiAllowed() && this.#engine === engine)
+      this.#connectMidi();
+  }
+
+  /**
+   * Stop the audio engine and release its resources.
+   */
+  stop() {
+    clearTimeout(this.#reloading);
+    this.#disconnectMidi?.();
+    this.#disconnectMidi = undefined;
+    this.#engine?.close();
+    this.#engine = undefined;
+    this.#startToken = undefined;
+    this.#starting = undefined;
+    this.#loading = undefined;
+    this.#description = undefined;
+    this.#ready = false;
+    for (const note of this.#held.keys())
+      this.#keyboard?.light(note, false);
+
+    this.#held.clear();
+    this.#sliders.clear();
+    this.#find('.controls').hidden = true;
+    this.#find('progress').hidden = true;
+    this.#find('.start').hidden = false;
+    this.#find('.start').disabled = false;
+    this.#showKeyswitch(undefined, { emit: false });
+    this.#showStatus('');
+    this.#showProblems([]);
+  }
+
+  // The base URL for samples: the element's own "base" attribute, then the
+  // site-wide <meta name="sfizz-base"> tag, then the folder of the page
+  get #base() {
+    return this.getAttribute('base')?.trim()
+      || document.querySelector('meta[name="sfizz-base"]')?.content.trim()
+      || '.';
+  }
+
+  // Returns false if another load replaced this one
+  #load() {
+    const engine = this.#engine;
+    const src = this.getAttribute('src');
+    const bar = this.#find('progress');
+    const task = (async () => {
+      try {
+        const url = src === null
+          ? new URL('inline.sfz', folderUrl(this.#base))
+          : downloadUrl(src);
+        const description = await engine.load(url, {
+          text: src === null ? this.#editor.text : undefined,
+          keepFiles: src === null,
+          onprogress: ({ files, total, bytes }) => {
+            bar.hidden = false;
+            bar.max = total;
+            bar.value = files;
+            this.#showStatus(`Loading ${files}/${total} files, ${megabytes(bytes)}`);
+          },
+        });
+        if (this.#engine !== engine)
+          return false;
+
+        this.#showInstrument(description);
+        return true;
+      } catch (error) {
+        if (error.name === 'AbortError')
+          return false;
+
+        throw error;
+      } finally {
+        if (this.#engine === engine)
+          bar.hidden = true;
+      }
+    })();
+    this.#loading = task;
+    return task;
+  }
+
+  #showInstrument(description) {
+    const { loaded, regions, keyswitch, controls, unknownOpcodes, missing } = description;
+    const keepStart = Boolean(this.#description);
+    this.#description = description;
+    this.#redrawKeyboard({ keepStart });
+    this.#showKeyswitch(keyswitch, { emit: false });
+    this.#showControls(controls);
+    this.#showStatus(`${regions} region${regions === 1 ? '' : 's'}`);
+
+    const problems = [];
+    if (!loaded || regions === 0)
+      problems.push('There is nothing to play.');
+
+    if (missing.length)
+      problems.push(`Could not download ${missing.length} file${missing.length === 1 ? '' : 's'}: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''}`);
+
+    if (unknownOpcodes.length)
+      problems.push(`Opcodes that sfizz does not know: ${unknownOpcodes.join(', ')}`);
+
+    this.#showProblems(problems);
+    this.dispatchEvent(new CustomEvent('load', { detail: description }));
+  }
+
+  #showControls(controls) {
+    // The numbers from 128 are for the player itself, such as the velocity,
+    // unless the instrument names them
+    const shown = controls.filter(({ cc, label }) => (cc < 128 || label) && this.#mentions(cc));
+    const container = this.#find('.controls');
+    container.replaceChildren();
+    container.hidden = shown.length === 0;
+    this.#sliders.clear();
+    for (const { cc, label, value, default: initial } of shown) {
+      const row = document.createElement('label');
+      const name = document.createElement('span');
+      name.textContent = label || USUAL_CONTROLS[cc] || `CC ${cc}`;
+      name.title = `CC ${cc}`;
+      const slider = document.createElement('input');
+      Object.assign(slider, { type: 'range', min: 0, max: 1, step: 0.001, value });
+      slider.title = 'Double-click to reset';
+      const number = document.createElement('output');
+      const show = (position) => {
+        slider.value = position;
+        number.textContent = Math.round(position * 127);
+      };
+      const set = (position) => {
+        show(position);
+        this.#engine?.cc(cc, position);
+      };
+      slider.addEventListener('input', () => set(slider.valueAsNumber));
+      slider.addEventListener('dblclick', () => {
+        if (initial !== undefined)
+          set(initial);
+      });
+      show(value);
+      row.append(name, slider, number);
+      container.append(row);
+      this.#sliders.set(cc, show);
+    }
+  }
+
+  // sfizz always has a volume and a pan, which would distract from an example
+  // that does not use them
+  #mentions(cc) {
+    return this.hasAttribute('src') || ![7, 10].includes(cc)
+      || new RegExp(`cc${cc}(?!\\d)`, 'i').test(this.#editor.text);
+  }
+
+  #showKeyswitch(key, { emit = true } = {}) {
+    const changed = key !== this.#keyswitch;
+    this.#keyswitch = key;
+    const name = this.#keyboard?.switchTo(key);
+    this.#find('.keyswitch').textContent = name ? `Keyswitch: ${name}` : '';
+    if (emit && changed && key !== undefined)
+      this.dispatchEvent(new CustomEvent('keyswitch', { detail: { key, name } }));
+  }
+
+  #showStatus(text) {
+    this.#find('.status').textContent = text;
+  }
+
+  #showProblems(problems) {
+    const list = this.#find('.problems');
+    list.hidden = problems.length === 0;
+    list.replaceChildren(...problems.map((problem) => {
+      const item = document.createElement('li');
+      item.textContent = problem;
+      return item;
+    }));
+  }
+
+  // Playing
+
+  #updateVolume() {
+    // Closer to how loud it sounds than a linear gain
+    if (this.#engine)
+      this.#engine.volume.gain.value = this.#find('.volume').valueAsNumber ** 2;
+  }
+
+  /**
+   * Press a key (starts the player if it is not running yet).
+   *
+   * @param {number} note MIDI note number (0–127)
+   * @param {number} [velocity=0.8] normalized velocity (0–1)
+   * @param {string} [source='api'] identifier for matching release calls
+   */
+  press(note, velocity = 0.8, source = 'api') {
+    if (note < 0 || note > 127)
+      return;
+
+    const { sources } = this.#held.get(note) ?? { sources: new Set() };
+    sources.add(source);
+    this.#held.set(note, { velocity, sources });
+    this.#keyboard?.light(note, true);
+    if (this.#ready)
+      this.#engine.noteOn(note, velocity);
+    else
+      this.start();
+  }
+
+  /**
+   * Release a key pressed with the matching `source`.
+   *
+   * @param {number} note MIDI note number (0–127)
+   * @param {string} [source='api']
+   * @param {number} [velocity=0] normalized release velocity (0–1)
+   */
+  release(note, source = 'api', velocity = 0) {
+    const sources = this.#held.get(note)?.sources;
+    if (!sources)
+      return;
+
+    sources.delete(source);
+    // While the player starts, the note waits for it
+    if (sources.size > 0 || !this.#ready)
+      return;
+
+    this.#held.delete(note);
+    this.#keyboard?.light(note, false);
+    this.#engine?.noteOff(note, velocity);
+  }
+
+  // Release the notes of the sources whose name starts with a prefix
+  #releaseHeld(prefix = '', { force = false } = {}) {
+    for (const [note, { sources }] of [...this.#held]) {
+      for (const source of [...sources].filter((name) => name.startsWith(prefix)))
+        this.release(note, source);
+
+      if (force && sources.size === 0) {
+        this.#held.delete(note);
+        this.#keyboard?.light(note, false);
+      }
+    }
+  }
+
+  #shift(semitones) {
+    this.#releaseHeld('key');
+    this.#keyboard.moveTo(this.#keyboard.start + semitones);
+  }
+
+  #keyDown(code) {
+    const offset = offsetOfKey(code);
+    if (offset < 0)
+      return false;
+
+    this.press(this.#keyboard.start + offset, this.#find('.velocity').valueAsNumber, `key${code}`);
+    return true;
+  }
+
+  #keyUp(code) {
+    for (const [note, { sources }] of this.#held) {
+      if (sources.has(`key${code}`))
+        this.release(note, `key${code}`);
+    }
+  }
+
+  async #connectMidi() {
+    const button = this.#find('.midi');
+    const engine = this.#engine;
+    this.#disconnectMidi?.();
+    this.#disconnectMidi = undefined;
+    try {
+      const disconnect = await connectMidi(SfizzPlayer.#receiveMidi, (names) => {
+        button.textContent = names.length ? `MIDI: ${names.join(', ')}` : 'MIDI: no device';
+      });
+      if (!this.isConnected || this.#engine !== engine)
+        disconnect();
+      else
+        this.#disconnectMidi = disconnect;
+    } catch {
+      button.textContent = 'MIDI is blocked';
+    }
+  }
+
+  /**
+   * Handle a raw MIDI message byte array (e.g. `[0x90, 60, 100]`).
+   *
+   * @param {ArrayLike<number>} message
+   */
+  receiveMidi([status, first, second]) {
+    if (!this.#engine)
+      return;
+
+    const value = second / 127;
+    switch (status & 0xf0) {
+      case 0x80:
+        this.release(first, 'midi', value);
+        break;
+      case 0x90:
+        if (second > 0)
+          this.press(first, value, 'midi');
+        else
+          this.release(first, 'midi');
+        break;
+      case 0xa0:
+        this.#engine.polyAftertouch(first, value);
+        break;
+      case 0xb0:
+        this.#engine.cc(first, value);
+        this.#sliders.get(first)?.(value);
+        if (first === 120 || first === 123)
+          this.#releaseHeld('midi');
+        break;
+      case 0xd0:
+        this.#engine.aftertouch(first / 127);
+        break;
+      case 0xe0:
+        this.#engine.pitchWheel(Math.max(-1, ((second << 7) + first - 8192) / 8191));
+        break;
+    }
+  }
+}
+
+/**
+ * Turn Markdown code blocks with the language "sfz-play" inside `root` into
+ * `<sfizz-player>` elements. Useful to call again after client-side navigation.
+ *
+ * @param {ParentNode} [root=document]
+ * @param {object} [options]
+ * @param {string} [options.base] Base URL for sample files, applied to every created player
+ * @param {string} [options.keys] Key range to show, such as "36-60"
+ * @param {boolean} [options.readonly] Prevent changes to the SFZ text
+ */
+export function upgradeCodeBlocks(root = document, { base, keys, readonly } = {}) {
+  const selector = 'pre > code.language-sfz-play, pre.language-sfz-play > code, .language-sfz-play pre > code';
+  for (const code of root.querySelectorAll(selector)) {
+    const wrapper = code.closest('.language-sfz-play');
+    const container = wrapper?.matches('div, figure') ? wrapper : code.parentElement;
+    if (!container?.isConnected)
+      continue;
+
+    const player = document.createElement('sfizz-player');
+    if (base)
+      player.setAttribute('base', base);
+    if (keys)
+      player.setAttribute('keys', keys);
+    if (readonly)
+      player.setAttribute('readonly', '');
+    player.textContent = code.textContent;
+    container.replaceWith(player);
+  }
+}
+
+if (!customElements.get('sfizz-player')) {
+  customElements.define('sfizz-player', SfizzPlayer);
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', () => upgradeCodeBlocks(), { once: true });
+  else
+    queueMicrotask(() => upgradeCodeBlocks());
+}
