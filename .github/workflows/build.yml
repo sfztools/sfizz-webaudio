@@ -39,10 +39,13 @@ jobs:
           path: build/site
 
   publish:
-    # Only from the main branch, since this replaces the site
+    # Only from the main branch, preserving active pr-* preview directories
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: gh-pages-www
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -50,10 +53,70 @@ jobs:
         with:
           name: site
           path: site
-      - name: Publish to GitHub Pages
+      - uses: actions/checkout@v7
+        with:
+          ref: www
+          path: www
+      - name: Update root of www branch
+        run: |
+          find www -mindepth 1 -maxdepth 1 ! -name '.git' ! -name 'pr-*' -exec rm -rf {} +
+          cp -a site/. www/
+          cd www
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Deploy main (${{ github.sha }})"
+            git push origin www
+          fi
+
+  preview:
+    # Publish a live preview under /pr-<number>/ for same-repo pull requests
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gh-pages-www
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: site
+      - name: Publish PR preview to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: www
           publish_dir: ./site
-          force_orphan: true
+          destination_dir: pr-${{ github.event.pull_request.number }}
+      - name: Comment preview links on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/pr-${{ github.event.pull_request.number }}
+        run: |
+          marker="<!-- sfizz-webaudio-pr-preview -->"
+          body=$(cat <<EOF
+          ${marker}
+          ### Live PR Preview
+
+          - **Examples page**: ${PREVIEW_URL}/
+          - **Instrument player**: ${PREVIEW_URL}/player.html
+
+          _(Updated for commit \`${HEAD_SHA::7}\`; removed automatically when this PR closes.)_
+          EOF
+          )
+          comment_id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | contains(\"${marker}\")) | .id" | head -n 1)
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" -f body="$body"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$body"
+          fi
