@@ -30,6 +30,12 @@ The visitor presses Start or a key of the keyboard to hear it. Only the scripts 
 | `keys` | The lowest and the highest key to show, such as `36-60`. They are chosen from the instrument by default. |
 | `readonly` | Prevents the changes to the text. |
 
+A site can also set a default base for every player on the page with a meta tag. The `base` attribute of each player takes precedence over it:
+
+```html
+<meta name="sfizz-base" content="/assets/samples/">
+```
+
 `base` and `src` can be the addresses that GitHub shows in the browser. For example, this plays samples from a repository:
 
 ```html

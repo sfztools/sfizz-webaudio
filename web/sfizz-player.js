@@ -355,6 +355,14 @@ export class SfizzPlayer extends HTMLElement {
     this.#showProblems([]);
   }
 
+  // The base URL for samples: the element's own "base" attribute, then the
+  // site-wide <meta name="sfizz-base"> tag, then the folder of the page
+  get #base() {
+    return this.getAttribute('base')
+      ?? document.querySelector('meta[name="sfizz-base"]')?.content
+      ?? '.';
+  }
+
   // Returns false if another load replaced this one
   #load() {
     const engine = this.#engine;
@@ -363,7 +371,7 @@ export class SfizzPlayer extends HTMLElement {
     const task = (async () => {
       try {
         const url = src === null
-          ? new URL('inline.sfz', folderUrl(this.getAttribute('base') ?? '.'))
+          ? new URL('inline.sfz', folderUrl(this.#base))
           : downloadUrl(src);
         const description = await engine.load(url, {
           text: src === null ? this.#editor.text : undefined,

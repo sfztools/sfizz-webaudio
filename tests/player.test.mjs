@@ -61,6 +61,8 @@ const files = {
     <region> sw_last=12 sw_label=Low sample=*sine
     <region> sw_last=13 sw_label=High sample=*saw</textarea></sfizz-player>`),
   '/wrapped-markdown.html': page('<div class="language-sfz-play highlight"><pre><code>&lt;region&gt; sample=*sine key=60\n</code></pre></div>'),
+  '/meta-base.html': '<!DOCTYPE html><meta name="sfizz-base" content="/library"><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=nowhere/../level #1.wav</textarea></sfizz-player>',
+  '/meta-base-override.html': '<!DOCTYPE html><meta name="sfizz-base" content="/wrong"><script type="module" src="/sfizz-player.js"></script><sfizz-player base="/library"><textarea><region> key=60 sample=nowhere/../level #1.wav</textarea></sfizz-player>',
   '/engine.html': '<!DOCTYPE html><script type="module" src="/engine.js"></script>',
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
@@ -466,6 +468,22 @@ test('upgradeCodeBlocks applies options to created players', async () => {
   });
   assert.deepEqual(bare, { base: null, keys: null, readonly: false });
   await tab.close();
+});
+
+test('meta name="sfizz-base" sets base, element attribute overrides it', async () => {
+  // Meta tag provides the base when the element has no base attribute
+  {
+    const { tab, status } = await start('meta-base.html');
+    await waitForText(status, '1 region');
+    await tab.close();
+  }
+
+  // Element's own base attribute takes precedence over the meta tag
+  {
+    const { tab, status } = await start('meta-base-override.html');
+    await waitForText(status, '1 region');
+    await tab.close();
+  }
 });
 
 test('removes MIDI statechange listeners on stop and cancels stop-during-start', async () => {
