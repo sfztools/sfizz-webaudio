@@ -41,6 +41,12 @@ export class Keyboard {
     this.keys = new Map();
     this.switches = new Map();
     this.start = 60; // The note of the first computer key
+    this.showShortcuts = true;
+    this.centerShortcuts = false;
+    this.minOctaves = 2; // Octaves shown at least when the instrument is narrow
+    this.padding = null;
+    this.octaveLabel = noteName; // Text above each C, or a falsy value to hide them
+    this.pitchLabel = (note) => note % 12 === 0 && typeof this.octaveLabel === 'function' ? this.octaveLabel(note) : '';
     this.names = COMPUTER_KEYS.map(([, name]) => name);
     this.pointers = new Map();
     this.press = press;
@@ -104,7 +110,7 @@ export class Keyboard {
   draw(playable, keyswitches, range, { keepStart = false } = {}) {
     const sounding = new Map(playable.map(({ key, label }) => [key, label]));
     this.switches = new Map(keyswitches.map(({ key, label }) => [key, label]));
-    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys()], [...this.switches.keys()]);
+    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys()], [...this.switches.keys()], this.minOctaves, this.padding);
 
     this.low = isBlack(low) ? low - 1 : low;
     this.high = isBlack(high) ? high + 1 : high;
@@ -124,30 +130,41 @@ export class Keyboard {
       text.textContent = label ?? '';
       const shortcut = document.createElement('kbd');
       key.append(text, shortcut);
-      if (note % 12 === 0) {
-        const octave = document.createElement('span');
-        octave.className = 'octave';
-        octave.textContent = noteName(note);
-        key.append(octave);
-      }
       // The black keys are inside of the white ones on their left
       (isBlack(note) ? this.element.lastElementChild : this.element).append(key);
       this.keys.set(note, { key, shortcut });
     }
+    this.refreshLabels();
 
-    if (keepStart)
+    if (keepStart) {
       this.showNames();
-    else
+    } else if (this.centerShortcuts) {
+      this.moveTo(this.centeredStart([...sounding.keys()]), { center: true });
+    } else {
       this.moveTo(this.bestStart([...sounding.keys()]));
+    }
   }
 
-  static chooseRange(keys, keyswitches = []) {
+  static chooseRange(keys, keyswitches = [], minOctaves = 2, padding = null) {
     const all = [...keys, ...keyswitches];
     if (all.length === 0)
       return [36, 96];
 
     const low = Math.min(...all);
     const high = Math.max(...all);
+    if (padding !== null) {
+      const first = 12 * Math.floor(low / 12);
+      const last = 12 * Math.ceil((high + 1) / 12) - 1;
+      const pad = 24 * Math.max(0, padding);
+      const minimum = 12 * Math.max(0, minOctaves);
+      const span = Math.min(127, Math.round(Math.max(last - first, minimum - pad) + pad));
+      const middle = (first + last) / 2;
+      const latest = 12 * Math.floor((127 - span) / 12);
+      const start = Math.max(0, Math.min(latest, Math.round((middle - span / 2) / 12) * 12));
+      const end = Math.min(127, Math.max(last, start + span));
+      return [start, end];
+    }
+
     if (high - low > 72) {
       if (keyswitches.length === 0)
         return [36, 96];
@@ -160,9 +177,9 @@ export class Keyboard {
       ];
     }
 
-    // Whole octaves, and two of them at least
+    // Whole octaves, and enough of them to keep the keys narrow
     const first = 12 * Math.floor(low / 12);
-    const last = Math.max(first + 24, 12 * Math.ceil((high + 1) / 12) - 1);
+    const last = Math.max(first + 12 * minOctaves, 12 * Math.ceil((high + 1) / 12) - 1);
     return [first, Math.min(127, last)];
   }
 
@@ -177,21 +194,76 @@ export class Keyboard {
     });
   }
 
+  centeredStart(notes) {
+    const count = (start) => notes.filter((note) => note >= start && note < start + COMPUTER_KEYS.length
+      && note >= this.low && note <= this.high).length;
+    const starts = Array.from({ length: 10 }, (_, octave) => 12 * octave);
+    const middle = (this.low + this.high) / 2;
+    return starts.reduce((best, start) => {
+      const gain = count(start) - count(best);
+      if (gain !== 0)
+        return gain > 0 ? start : best;
+      const inside = start >= this.low && start + COMPUTER_KEYS.length - 1 <= this.high;
+      const bestInside = best >= this.low && best + COMPUTER_KEYS.length - 1 <= this.high;
+      if (inside !== bestInside)
+        return inside ? start : best;
+      const distance = Math.abs(start + (COMPUTER_KEYS.length - 1) / 2 - middle);
+      const bestDistance = Math.abs(best + (COMPUTER_KEYS.length - 1) / 2 - middle);
+      return distance < bestDistance ? start : best;
+    });
+  }
+
   /**
    * Set the note of the first computer key.
    */
-  moveTo(start) {
+  moveTo(start, { center = false } = {}) {
     this.start = Math.min(108, Math.max(0, start));
     this.showNames();
     // Only scroll the keyboard, and not the page
     const key = this.keys.get(this.start)?.key;
-    if (key)
-      this.element.scrollTo({ left: key.offsetLeft });
+    if (key) {
+      let left = key.offsetLeft;
+      if (center) {
+        const last = this.keys.get(Math.min(this.high, this.start + COMPUTER_KEYS.length - 1))?.key;
+        if (last) {
+          const board = this.element.getBoundingClientRect();
+          const firstBounds = key.getBoundingClientRect();
+          const lastBounds = last.getBoundingClientRect();
+          left = (firstBounds.left - board.left + lastBounds.right - board.left) / 2
+            + this.element.scrollLeft - this.element.clientWidth / 2;
+        }
+      }
+      this.element.scrollTo({ left });
+    }
   }
 
   showNames() {
-    for (const [note, { shortcut }] of this.keys)
+    for (const [note, { shortcut }] of this.keys) {
+      shortcut.hidden = !this.showShortcuts;
       shortcut.textContent = this.names[note - this.start] ?? '';
+    }
+  }
+
+  /**
+   * Update the pitch labels from `pitchLabel`, without redrawing the keys.
+   */
+  refreshLabels() {
+    for (const [note, { key }] of this.keys) {
+      let octave = key.querySelector(':scope > .octave');
+      const text = typeof this.pitchLabel === 'function' ? this.pitchLabel(note) : '';
+      if (!text) {
+        octave?.remove();
+        continue;
+      }
+      if (!octave) {
+        octave = document.createElement('span');
+        octave.className = 'octave';
+        key.append(octave);
+      }
+      octave.classList.toggle('right', !isBlack(note) && note > 0 && note < 127
+        && isBlack(note - 1) && !isBlack(note + 1));
+      octave.textContent = text;
+    }
   }
 
   /**
