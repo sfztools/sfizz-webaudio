@@ -64,6 +64,18 @@ function parseBooleanOption(value) {
   return !['false', 'off', '0', 'no'].includes(String(value).trim().toLowerCase());
 }
 
+function parsePitchLabels(value) {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  return Object.hasOwn(PITCH_LABELS, normalized) ? normalized : undefined;
+}
+
+const isTouchPrimary = () => navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+
+function isFormControl(event) {
+  return event.composedPath().some((target) => target instanceof Element
+    && target.closest('textarea, input, select, [contenteditable]:not([contenteditable="false"])'));
+}
+
 function createInfoIcon() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -98,10 +110,12 @@ function isTyping(event) {
 }
 
 export class SfizzPlayer extends HTMLElement {
-  static observedAttributes = ['base', 'keys', 'log', 'readonly', 'src'];
+  static observedAttributes = ['base', 'keys', 'labels', 'log', 'readonly', 'src'];
 
   // The player which gets the computer keys and the MIDI messages
   static #active;
+  static #players = new Set();
+  static #showShortcuts = !isTouchPrimary();
   // The same function for all the players, so that each message is only heard once
   static #receiveMidi = ({ data }) => SfizzPlayer.#active?.receiveMidi(data);
 
@@ -116,6 +130,13 @@ export class SfizzPlayer extends HTMLElement {
 
   static #installListeners() {
     document.addEventListener('keydown', (event) => {
+      if (!SfizzPlayer.#showShortcuts && !event.ctrlKey && !event.metaKey && !event.altKey
+        && !isFormControl(event) && offsetOfKey(event.code) >= 0) {
+        SfizzPlayer.#showShortcuts = true;
+        for (const player of SfizzPlayer.#players)
+          player.#setShowShortcuts(true);
+      }
+
       // The other shortcuts of the page keep working until a player starts
       if (!SfizzPlayer.#active?.#engine || event.ctrlKey || event.metaKey || event.altKey || isTyping(event))
         return;
@@ -215,13 +236,18 @@ export class SfizzPlayer extends HTMLElement {
   }
 
   #build() {
-    if (this.#keyboard)
+    if (this.#keyboard) {
+      SfizzPlayer.#players.add(this);
+      this.#setShowShortcuts(SfizzPlayer.#showShortcuts);
       return;
+    }
 
     const initialText = this.#pendingText ?? dedent(this.textContent);
     this.#pendingText = undefined;
     this.#keyboard = new Keyboard(this.#find('.keyboard'),
       (...args) => this.press(...args), (...args) => this.release(...args));
+    this.#keyboard.showShortcuts = SfizzPlayer.#showShortcuts;
+    SfizzPlayer.#players.add(this);
     this.#editor = new Editor(this.#find('.editor'), initialText, () => this.#reloadSoon());
     this.#find('.start').addEventListener('click', () => this.start());
     this.#find('.midi').addEventListener('click', () => this.#connectMidi());
@@ -229,12 +255,9 @@ export class SfizzPlayer extends HTMLElement {
     this.#find('.up').addEventListener('click', () => this.#shift(12));
     this.#find('.volume').addEventListener('input', () => this.#updateVolume());
     this.#find('.gear').addEventListener('click', () => this.#toggleMenu());
-    for (const input of this.shadowRoot.querySelectorAll('.menu input[name="labels"]')) {
-      input.addEventListener('change', () => {
-        this.#keyboard.pitchLabel = PITCH_LABELS[input.value];
-        this.#keyboard.refreshLabels();
-      });
-    }
+    for (const input of this.shadowRoot.querySelectorAll('.menu input[name="labels"]'))
+      input.addEventListener('change', () => this.#setPitchLabels(input.value));
+
     this.#find('.menu input[name="log"]').addEventListener('change', ({ target }) => {
       this.#setLogEnabled(target.checked);
     });
@@ -246,6 +269,7 @@ export class SfizzPlayer extends HTMLElement {
           this.#engine.context.resume();
       });
     }
+    this.#setPitchLabels(this.#defaultPitchLabels);
     this.#setLogEnabled(this.#defaultLogEnabled);
     this.#applyAttributes();
 
@@ -258,6 +282,7 @@ export class SfizzPlayer extends HTMLElement {
     // The element may only be moving to another place of the page
     queueMicrotask(() => {
       if (!this.isConnected) {
+        SfizzPlayer.#players.delete(this);
         if (SfizzPlayer.#active === this)
           SfizzPlayer.#active = undefined;
 
@@ -278,6 +303,10 @@ export class SfizzPlayer extends HTMLElement {
       this.#redrawKeyboard({ keepStart: Boolean(this.#description) });
       return;
     }
+    if (name === 'labels') {
+      this.#setPitchLabels(this.#defaultPitchLabels);
+      return;
+    }
     if (name === 'log') {
       this.#setLogEnabled(this.#defaultLogEnabled);
       return;
@@ -291,6 +320,32 @@ export class SfizzPlayer extends HTMLElement {
     this.#find('.editor').hidden = this.hasAttribute('src');
     this.#find('.editor textarea').readOnly = this.hasAttribute('readonly');
     this.#redrawKeyboard();
+  }
+
+  // Pitch labels default to C-only names ("names"): element "labels" attribute
+  // takes precedence over <meta name="sfizz-labels">
+  get #defaultPitchLabels() {
+    return parsePitchLabels(this.getAttribute('labels'))
+      || parsePitchLabels(document.querySelector('meta[name="sfizz-labels"]')?.content)
+      || 'names';
+  }
+
+  #setPitchLabels(style) {
+    const resolved = parsePitchLabels(style) ?? 'names';
+    const input = this.#find(`.menu input[name="labels"][value="${resolved}"]`);
+    if (input)
+      input.checked = true;
+
+    this.#keyboard.pitchLabel = PITCH_LABELS[resolved];
+    this.#keyboard.refreshLabels();
+  }
+
+  #setShowShortcuts(visible) {
+    if (!this.#keyboard)
+      return;
+
+    this.#keyboard.showShortcuts = visible;
+    this.#keyboard.showNames();
   }
 
   // The region trigger log is off by default: element "log" attribute takes
@@ -911,10 +966,11 @@ export class SfizzPlayer extends HTMLElement {
  * @param {object} [options]
  * @param {string} [options.base] Base URL for sample files, applied to every created player
  * @param {string} [options.keys] Key range to show, such as "36-60"
+ * @param {'names' | 'numbers'} [options.labels] Pitch labels on the keyboard
  * @param {boolean} [options.log] Show the triggered-region log strip below the keyboard
  * @param {boolean} [options.readonly] Prevent changes to the SFZ text
  */
-export function upgradeCodeBlocks(root = document, { base, keys, log, readonly } = {}) {
+export function upgradeCodeBlocks(root = document, { base, keys, labels, log, readonly } = {}) {
   const selector = 'pre > code.language-sfz-play, pre.language-sfz-play > code, .language-sfz-play pre > code';
   for (const code of root.querySelectorAll(selector)) {
     const wrapper = code.closest('.language-sfz-play');
@@ -927,6 +983,8 @@ export function upgradeCodeBlocks(root = document, { base, keys, log, readonly }
       player.setAttribute('base', base);
     if (keys)
       player.setAttribute('keys', keys);
+    if (labels)
+      player.setAttribute('labels', labels);
     if (log === true)
       player.setAttribute('log', '');
     else if (log === false)

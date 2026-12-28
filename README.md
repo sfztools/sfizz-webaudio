@@ -28,6 +28,7 @@ The visitor presses Start or a key of the keyboard to hear it. Only the scripts 
 | `base` | The folder of the samples and the included files. It is the folder of the page by default. |
 | `src` | The address of an SFZ file, to play it instead of a text. |
 | `keys` | The lowest and the highest key to show, such as `36-60`. They are chosen from the instrument by default. |
+| `labels` | Pitch labels on the keyboard: `names` (C-only names such as `C3`, `C4`, default) or `numbers` (MIDI note numbers on C, E, F, and B). Can also be changed from the `⚙` display menu. |
 | `log` | Shows the triggered-region log strip below the keyboard (off by default; use `log="false"` to override `<meta name="sfizz-log">`). Can also be toggled from the `⚙` display menu. |
 | `readonly` | Prevents the changes to the text. |
 
@@ -35,6 +36,7 @@ A site can also set site-wide defaults for every player on the page with meta ta
 
 ```html
 <meta name="sfizz-base" content="/assets/samples/">
+<meta name="sfizz-labels" content="numbers">
 <meta name="sfizz-log" content="true">
 ```
 
@@ -75,6 +77,7 @@ upgradeCodeBlocks(document, { base: '/assets/samples/' });
 | :--- | :--- |
 | `base` | The folder of the samples, applied to every created player. |
 | `keys` | The lowest and the highest key to show, such as `36-60`. |
+| `labels` | Pitch labels on the keyboard (`names` or `numbers`). |
 | `log` | Show (`true`) or hide (`false`) the triggered-region log strip. |
 | `readonly` | Prevents changes to the SFZ text. |
 

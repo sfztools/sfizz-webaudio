@@ -72,6 +72,7 @@ const files = {
     <region> lovel=64 hivel=127 sample=*saw volume=-12
     <region> trigger=release sample=*triangle volume=-18</textarea></sfizz-player>`),
   '/meta-log.html': '<!DOCTYPE html><meta name="sfizz-log" content="true"><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=*sine</textarea></sfizz-player><sfizz-player log="false"><textarea><region> key=60 sample=*saw</textarea></sfizz-player>',
+  '/meta-labels.html': '<!DOCTYPE html><meta name="sfizz-labels" content="numbers"><script type="module" src="/sfizz-player.js"></script><sfizz-player keys="48-72"><textarea><region> key=60 sample=*sine</textarea></sfizz-player><sfizz-player keys="48-72" labels="names"><textarea><region> key=60 sample=*saw</textarea></sfizz-player>',
   '/engine.html': '<!DOCTYPE html><script type="module" src="/engine.js"></script>',
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
@@ -705,4 +706,70 @@ test('Engine.setTrace emits live trigger events with resolved opcodes', async ()
   assert.equal(triggered[0].regions[0].sample, '*saw');
   assert.match(triggered[0].regions[0].opcodes, /cutoff1?=900/);
   await tab.close();
+});
+
+test('meta name="sfizz-labels" and labels attribute configure pitch labels without restarting', async () => {
+  const { tab } = await open('meta-labels.html');
+  const first = tab.locator('sfizz-player').nth(0);
+  const second = tab.locator('sfizz-player').nth(1);
+
+  // Meta tag sets MIDI note numbers by default and checks the matching menu radio
+  assert.equal(await first.locator('[data-note="60"] > .octave').textContent(), '60');
+  assert.equal(await first.locator('[data-note="64"] > .octave').textContent(), '64');
+  assert.equal(await first.locator('.menu input[name="labels"][value="numbers"]').isChecked(), true);
+
+  // Element labels="names" overrides the meta tag
+  assert.equal(await second.locator('[data-note="60"] > .octave').textContent(), 'C4');
+  assert.equal(await second.locator('[data-note="64"] > .octave').count(), 0);
+  assert.equal(await second.locator('.menu input[name="labels"][value="names"]').isChecked(), true);
+
+  // Changing labels while running keeps the engine alive and updates labels
+  await second.locator('.start').click();
+  await second.locator('.start').waitFor({ state: 'hidden' });
+  await second.evaluate((el) => el.setAttribute('labels', 'numbers'));
+  assert.equal(await second.evaluate((el) => el.ready), true);
+  assert.equal(await second.locator('[data-note="60"] > .octave').textContent(), '60');
+  assert.equal(await second.locator('[data-note="64"] > .octave').textContent(), '64');
+
+  // upgradeCodeBlocks supports { labels }
+  const upgraded = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box, { labels: 'names' });
+    const p = box.querySelector('sfizz-player');
+    return { attr: p.getAttribute('labels'), c4: p.shadowRoot.querySelector('[data-note="60"] > .octave')?.textContent };
+  });
+  assert.deepEqual(upgraded, { attr: 'names', c4: 'C4' });
+  await tab.close();
+});
+
+test('hides keyboard shortcut hints on touch-primary devices until a mapped key is pressed', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const tab = await context.newPage();
+  tab.setDefaultTimeout(15000);
+  await tab.goto(`${server.url}/two.html`);
+  const first = tab.locator('sfizz-player').nth(0);
+  const second = tab.locator('sfizz-player').nth(1);
+
+  assert.equal(await tab.evaluate(() => navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches), true);
+  assert.equal(await first.locator('kbd:visible').count(), 0);
+  assert.equal(await second.locator('kbd:visible').count(), 0);
+
+  // Unmapped keys and mapped keys inside form controls keep shortcuts hidden
+  await tab.keyboard.press('a');
+  assert.equal(await first.locator('kbd:visible').count(), 0);
+  await first.locator('.gear').click();
+  await first.locator('.menu input[name="labels"][value="names"]').focus();
+  await tab.keyboard.press('z');
+  assert.equal(await first.locator('kbd:visible').count(), 0);
+  await tab.keyboard.press('Escape');
+  await tab.evaluate(() => document.activeElement?.blur());
+
+  // Pressing a mapped playing key outside form controls restores hints across all players
+  await tab.keyboard.press('z');
+  assert.ok(await first.locator('kbd:visible').count() > 0);
+  assert.ok(await second.locator('kbd:visible').count() > 0);
+  await context.close();
 });
