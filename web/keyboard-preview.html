@@ -7,9 +7,10 @@
 <style>
   body { max-width: 1100px; margin: 0 auto; padding: 0 16px 48px; font: 14px/1.5 system-ui, sans-serif; color: light-dark(#24292f, #cdd9e5); background: light-dark(#fff, #22272e); }
   h1 { font-size: 22px; }
-  h2 { font-size: 17px; margin-top: 40px; border-bottom: 1px solid light-dark(#d1d9e0, #444c56); padding-bottom: 6px; }
-  p { max-width: 70ch; }
+  h2 { font-size: 17px; margin-top: 36px; border-bottom: 1px solid light-dark(#d1d9e0, #444c56); padding-bottom: 6px; }
+  p { max-width: 78ch; }
   code { background: light-dark(#f6f8fa, #1c2128); padding: 1px 4px; border-radius: 4px; }
+  pre { overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .grid { display: grid; grid-template-columns: 1fr; gap: 4px 24px; }
   figure { margin: 12px 0; min-width: 0; }
   figcaption { font-weight: 600; margin-bottom: 4px; }
@@ -19,96 +20,82 @@
   .demo-controls label { display: flex; align-items: center; gap: 6px; }
   .demo-controls .group-title { font-weight: 600; margin-right: 4px; }
   input[type=range] { accent-color: light-dark(#0b6bcb, #6cb6ff); }
+  #width { width: min(280px, 55vw); }
+  #width-value, #range-summary, #wide-summary { font-variant-numeric: tabular-nums; }
   @media (min-width: 900px) { .grid.two { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 480px) { .demo-controls { align-items: flex-start; } .demo-controls label { flex-wrap: wrap; } }
 </style>
 </head>
 <body>
 <h1>Keyboard display options — design sandbox</h1>
-<p> Proposals for the piano keyboard of <code>&lt;sfizz-player&gt;</code>, to iterate on before
-integrating them. Everything here runs on the real <code>keyboard.js</code> and
-<code>sfizz-player.css</code>; only the audio engine is missing. Click the keys to try them.
-Serve the <code>web/</code> folder with any static file server and open this page — no build needed:</p>
+<p>This is the approved direction for the piano keyboard of <code>&lt;sfizz-player&gt;</code>.
+The new behavior is opt-in here; existing player defaults are unchanged. Everything runs on the
+real <code>keyboard.js</code> and <code>sfizz-player.css</code>, without the audio engine. Click the
+keys to try them, or serve <code>web/</code> with any static file server:</p>
 <pre><code>node tests/server.mjs web   # then open the printed URL + /keyboard-preview.html</code></pre>
 
 <section>
-  <h2>1. Key width: how many octaves for a narrow instrument?</h2>
-  <p>Same instrument in all four: a single sample on C4 (note 60). Today the keyboard spans
-  two octaves at least, so on a wide screen the white keys grow very large.
-  Resize the browser window to see how each variant behaves.</p>
-  <div class="grid">
-    <figure>
-      <figcaption>A — Today: at least 2 octaves <span>(keys grow to fill the width)</span></figcaption>
-      <div id="span-a"></div>
-    </figure>
-    <figure>
-      <figcaption>B — At least 4 octaves <span>(the range extends upward)</span></figcaption>
-      <div id="span-b"></div>
-    </figure>
-    <figure>
-      <figcaption>C — 4 octaves, centered <span>(the instrument sits in the middle)</span></figcaption>
-      <div id="span-c"></div>
-    </figure>
-    <figure>
-      <figcaption>D — 2 octaves + CSS cap <span>(white keys stop growing at 44px, keyboard centered)</span></figcaption>
-      <div id="span-d"></div>
-    </figure>
-  </div>
-  <p class="note">B and C keep the keys clickable across the whole width; D leaves empty space and
-  needs <code>justify-content: safe center</code> so wide instruments still scroll from the left.
-  On a narrow screen all variants fall back to scrolling, since white keys never shrink below 26px.</p>
-</section>
-
-<section>
-  <h2>2. Octave labels</h2>
-  <p>The small labels above each C. Same keyboard (2 octaves from C3), three label styles.
-  Hover a key: the tooltip always keeps the note name.</p>
-  <div class="grid">
-    <figure>
-      <figcaption>Names — C3, C4… <span>(today)</span></figcaption>
-      <div id="label-names"></div>
-    </figure>
-    <figure>
-      <figcaption>Numbers — 48, 60… <span>(MIDI note numbers)</span></figcaption>
-      <div id="label-numbers"></div>
-    </figure>
-    <figure>
-      <figcaption>Hidden</figcaption>
-      <div id="label-none"></div>
-    </figure>
-  </div>
-</section>
-
-<section>
-  <h2>3. Playground: gear menu mockup</h2>
-  <p>A mockup of the player bar with a gear button. The menu is functional and drives the
-  keyboard below it. <b>Auto</b> span picks the number of octaves from the keyboard width,
-  targeting white keys of at most ~44px (about 4 octaves on a desktop width, 2 on a phone).
-  Drag the width slider to see it adapt.</p>
+  <h2>1. Responsive minimum span</h2>
+  <p>For a narrow instrument, demo widths <strong>above 480px</strong> show at least
+  <strong>four octaves in total, including silent padding</strong>, with one silent padding octave
+  per side where space allows. At <strong>480px or less</strong>, the minimum is two octaves.
+  Whole-octave bounds keep the instrument centered as closely as possible.</p>
+  <p><strong>This is a minimum, not a four-octave cap.</strong> Natural instrument ranges wider
+  than the minimum retain all their notes and can expand further.</p>
   <div class="demo-controls">
     <label><span class="group-title">Instrument</span>
       <select id="preset">
         <option value="single">One sample (C4)</option>
         <option value="small">Small range (C3–B3)</option>
         <option value="kit">Drum kit + keyswitches</option>
-        <option value="wide">Wide instrument (88 keys)</option>
       </select>
     </label>
-    <label>Width <input id="width" type="range" min="320" max="1060" value="1060"></label>
+    <label for="width">Maximum width</label>
+    <input id="width" type="range" min="320" max="1060" value="1060">
     <span id="width-value" class="note"></span>
   </div>
   <div id="playground"></div>
-  <p class="note">Open questions: should the choices persist in <code>localStorage</code>?
-  Should they be attributes of <code>&lt;sfizz-player&gt;</code> (like <code>keys</code>) so a page
-  can set them? Should the gear menu hold more options later (velocity curve, keyboard height)?</p>
+  <p id="range-summary" class="note" aria-live="polite"></p>
+  <p class="note">The slider sets a <strong>maximum</strong>, not a fixed width: a phone cannot
+  become wider than its viewport. The actual keyboard width is reported above. The gear menu
+  contains label options only.</p>
+</section>
+
+<section>
+  <h2>2. Wide-instrument expansion</h2>
+  <p>This 88-key instrument uses the opt-in four-octave minimum and one padding octave per side
+  where the MIDI bounds allow. Its natural range is retained instead of being truncated to a fixed
+  fallback. Grey keys outside the instrument are silent padding. The keyboard scrolls horizontally
+  when the keys cannot fit.</p>
+  <div id="wide-instrument"></div>
+  <p id="wide-summary" class="note" aria-live="polite"></p>
+</section>
+
+<section>
+  <h2>3. Pitch-class labels</h2>
+  <p>The existing style labels only C keys with names. The opt-in numbering style places MIDI note
+  numbers on <strong>C, E, F, and B</strong>. Hover a key: its tooltip always keeps the full note name.</p>
+  <div class="grid two">
+    <figure>
+      <figcaption>C-only names <span>(existing player style)</span></figcaption>
+      <div id="label-names"></div>
+    </figure>
+    <figure>
+      <figcaption>C/E/F/B numbers <span>(opt-in)</span></figcaption>
+      <div id="label-numbers"></div>
+    </figure>
+  </div>
+  <p class="note">Use the gear menu in section 1 to switch styles live. <code>refreshLabels()</code>
+  adds and removes labels without redrawing the keys or changing their scroll position.</p>
 </section>
 
 <script type="module">
 import { Keyboard, noteName } from './keyboard.js';
 
+const NUMBER_PITCHES = new Set([0, 4, 5, 11]);
 const LABELS = {
-  names: noteName,
-  numbers: (note) => String(note),
-  none: () => '',
+  names: (note) => note % 12 === 0 ? noteName(note) : '',
+  numbers: (note) => NUMBER_PITCHES.has(note % 12) ? String(note) : '',
 };
 
 const INSTRUMENTS = {
@@ -121,7 +108,6 @@ const INSTRUMENTS = {
   wide: { keys: Array.from({ length: 88 }, (_, i) => ({ key: i + 21 })), switches: [] },
 };
 
-// Proposed CSS for the gear menu, to move into sfizz-player.css if the design is kept
 const MENU_CSS = `
 .bar { position: relative; }
 .gear { padding: 4px 9px; font-size: 15px; line-height: 1; }
@@ -130,7 +116,8 @@ const MENU_CSS = `
   top: calc(100% + 4px);
   right: 8px;
   z-index: 3;
-  min-width: 210px;
+  width: 260px;
+  max-width: calc(100vw - 48px);
   padding: 4px 12px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -139,14 +126,10 @@ const MENU_CSS = `
 }
 .menu .group { padding-top: 8px; }
 .menu .group-title { display: block; color: var(--quiet); font-size: 12px; }
-.menu label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; font-size: 13px; }
+.menu label { display: flex; align-items: center; gap: 6px; padding: 3px 0; cursor: pointer; font-size: 13px; }
 .menu input { accent-color: var(--accent); margin: 0; }
 `;
 
-/**
- * Build a keyboard inside `host`, in a shadow root that uses the real player CSS.
- * Returns { keyboard, element, root }.
- */
 function buildKeyboard(host, { bar = false, css = '' } = {}) {
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
@@ -158,17 +141,9 @@ function buildKeyboard(host, { bar = false, css = '' } = {}) {
       <button class="gear" type="button" aria-label="Display options" aria-expanded="false">⚙</button>
       <div class="menu" hidden>
         <div class="group">
-          <span class="group-title">Octave labels</span>
-          <label><input type="radio" name="labels" value="names" checked> Names (C3, C4…)</label>
-          <label><input type="radio" name="labels" value="numbers"> Numbers (48, 60…)</label>
-          <label><input type="radio" name="labels" value="none"> Hidden</label>
-        </div>
-        <div class="group">
-          <span class="group-title">Minimum span</span>
-          <label><input type="radio" name="span" value="auto" checked> Auto (fit the width)</label>
-          <label><input type="radio" name="span" value="2"> 2 octaves</label>
-          <label><input type="radio" name="span" value="3"> 3 octaves</label>
-          <label><input type="radio" name="span" value="4"> 4 octaves</label>
+          <span class="group-title">Pitch labels</span>
+          <label><input type="radio" name="labels" value="names" checked> C-only names (C3, C4…)</label>
+          <label><input type="radio" name="labels" value="numbers"> C/E/F/B numbers (48, 52, 53, 59…)</label>
         </div>
       </div>
     </div>` : ''}
@@ -180,58 +155,33 @@ function buildKeyboard(host, { bar = false, css = '' } = {}) {
   return { keyboard, element, root };
 }
 
-// The range of an instrument, centered inside the minimum span instead of extending upward
-function centeredRange(keys, switches, minOctaves) {
-  const [first, last] = Keyboard.chooseRange(keys, switches, minOctaves);
-  const all = [...keys, ...switches];
-  const low = 12 * Math.floor(Math.min(...all) / 12);
-  const high = 12 * Math.ceil((Math.max(...all) + 1) / 12) - 1;
-  if (high - low > 12 * minOctaves)
-    return [first, last]; // The instrument is wider than the minimum: keep the usual range
-
-  const span = last - first;
-  const middle = (low + high) / 2;
-  const start = Math.max(0, Math.min(127 - span, Math.round((middle - span / 2) / 12) * 12));
-  return [start, start + span];
-}
-
-// Section 1: span variants, same single-note instrument
-const single = INSTRUMENTS.single;
 {
-  const { keyboard } = buildKeyboard(document.querySelector('#span-a'));
-  keyboard.draw(single.keys, single.switches);
-}
-{
-  const { keyboard } = buildKeyboard(document.querySelector('#span-b'));
+  const { keyboard, root } = buildKeyboard(document.querySelector('#wide-instrument'));
   keyboard.minOctaves = 4;
-  keyboard.draw(single.keys, single.switches);
-}
-{
-  const { keyboard } = buildKeyboard(document.querySelector('#span-c'));
-  const notes = single.keys.map(({ key }) => key);
-  keyboard.draw(single.keys, single.switches, centeredRange(notes, [], 4));
-}
-{
-  const { keyboard } = buildKeyboard(document.querySelector('#span-d'), {
-    css: '.keyboard { justify-content: safe center; } .white { max-width: 44px; }',
-  });
-  keyboard.draw(single.keys, single.switches);
+  keyboard.padding = 1;
+  keyboard.draw(INSTRUMENTS.wide.keys, INSTRUMENTS.wide.switches);
+  const count = root.querySelectorAll('.key').length;
+  document.querySelector('#wide-summary').textContent =
+    `${count} keys · notes ${keyboard.low}–${keyboard.high} · all 88 instrument notes retained`;
 }
 
-// Section 2: label variants, same 2-octave keyboard
-for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'numbers'], ['#label-none', 'none']]) {
+for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'numbers']]) {
   const { keyboard } = buildKeyboard(document.querySelector(id));
-  keyboard.octaveLabel = LABELS[style];
+  keyboard.pitchLabel = LABELS[style];
   keyboard.draw(INSTRUMENTS.small.keys, [], [48, 72]);
 }
 
-// Section 3: playground with the gear menu mockup
 {
   const host = document.querySelector('#playground');
   const { keyboard, element, root } = buildKeyboard(host, { bar: true, css: MENU_CSS });
   const gear = root.querySelector('.gear');
   const menu = root.querySelector('.menu');
-  const state = { preset: 'single', labels: 'names', span: 'auto' };
+  const width = document.querySelector('#width');
+  const widthValue = document.querySelector('#width-value');
+  const rangeSummary = document.querySelector('#range-summary');
+  const state = { preset: 'single', labels: 'names' };
+  let lastWidth = -1;
+  let keepStart = false;
 
   const closeMenu = () => {
     menu.hidden = true;
@@ -241,7 +191,6 @@ for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'number
     menu.hidden = !menu.hidden;
     gear.setAttribute('aria-expanded', String(!menu.hidden));
   });
-  // At the document level, so that a click anywhere outside the menu closes it
   document.addEventListener('pointerdown', (event) => {
     if (!menu.hidden && !event.composedPath().includes(menu) && !event.composedPath().includes(gear))
       closeMenu();
@@ -251,53 +200,41 @@ for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'number
       closeMenu();
   });
 
-  // Octaves that keep the white keys near 44px, 2 at least and 5 at most:
-  // about 4 octaves on a desktop width, 2 on a phone
-  const autoOctaves = () => Math.max(2, Math.min(5, Math.ceil(element.clientWidth / (7 * 44))));
-
   const redraw = () => {
+    lastWidth = element.clientWidth;
+    const desktop = lastWidth > 480;
     const instrument = INSTRUMENTS[state.preset];
-    keyboard.minOctaves = state.span === 'auto' ? autoOctaves() : Number(state.span);
-    keyboard.draw(instrument.keys, instrument.switches, undefined, { keepStart: true });
+    keyboard.minOctaves = desktop ? 4 : 2;
+    keyboard.padding = desktop ? 1 : 0;
+    keyboard.draw(instrument.keys, instrument.switches, undefined, { keepStart });
+    keepStart = true;
+    widthValue.textContent = `${width.value}px maximum · ${lastWidth}px actual`;
+    rangeSummary.textContent = `${root.querySelectorAll('.key').length} keys · notes ${keyboard.low}–${keyboard.high}`
+      + ` · ${keyboard.minOctaves}-octave minimum · padding setting ${keyboard.padding} octave${keyboard.padding === 1 ? '' : 's'}/side`;
   };
 
   root.querySelectorAll('input[name=labels]').forEach((input) => {
     input.addEventListener('change', () => {
       state.labels = input.value;
-      keyboard.octaveLabel = LABELS[state.labels];
-      keyboard.refreshLabels(); // No redraw: the keys and the scroll stay in place
+      keyboard.pitchLabel = LABELS[state.labels];
+      keyboard.refreshLabels();
     });
   });
-  root.querySelectorAll('input[name=span]').forEach((input) => {
-    input.addEventListener('change', () => {
-      state.span = input.value;
-      redraw();
-    });
-  });
-
-  const width = document.querySelector('#width');
-  const widthValue = document.querySelector('#width-value');
-  const applyWidth = () => {
+  width.addEventListener('input', () => {
     host.style.maxWidth = `${width.value}px`;
-    widthValue.textContent = `${width.value}px`;
-  };
-  width.addEventListener('input', applyWidth);
-  applyWidth();
+    redraw();
+  });
   document.querySelector('#preset').addEventListener('change', (event) => {
     state.preset = event.target.value;
     redraw();
   });
 
-  // In Auto mode, follow the width of the keyboard
-  let lastWidth = 0;
   const observer = new ResizeObserver(() => {
-    if (state.span === 'auto' && element.clientWidth !== lastWidth) {
-      lastWidth = element.clientWidth;
+    if (element.clientWidth !== lastWidth)
       redraw();
-    }
   });
   observer.observe(element);
-
+  host.style.maxWidth = `${width.value}px`;
   redraw();
 }
 </script>
