@@ -631,8 +631,12 @@ export class SfizzPlayer extends HTMLElement {
  * `<sfizz-player>` elements. Useful to call again after client-side navigation.
  *
  * @param {ParentNode} [root=document]
+ * @param {object} [options]
+ * @param {string} [options.base] Base URL for sample files, applied to every created player
+ * @param {string} [options.keys] Key range to show, such as "36-60"
+ * @param {boolean} [options.readonly] Prevent changes to the SFZ text
  */
-export function upgradeCodeBlocks(root = document) {
+export function upgradeCodeBlocks(root = document, options = {}) {
   const selector = 'pre > code.language-sfz-play, pre.language-sfz-play > code, .language-sfz-play pre > code';
   for (const code of root.querySelectorAll(selector)) {
     const wrapper = code.closest('.language-sfz-play');
@@ -641,6 +645,12 @@ export function upgradeCodeBlocks(root = document) {
       continue;
 
     const player = document.createElement('sfizz-player');
+    if (options.base)
+      player.setAttribute('base', options.base);
+    if (options.keys)
+      player.setAttribute('keys', options.keys);
+    if (options.readonly)
+      player.setAttribute('readonly', '');
     player.textContent = code.textContent;
     container.replaceWith(player);
   }

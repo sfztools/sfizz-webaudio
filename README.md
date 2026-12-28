@@ -57,6 +57,18 @@ import { upgradeCodeBlocks } from 'https://sfztools.github.io/sfizz-webaudio/sfi
 upgradeCodeBlocks(document.querySelector('main'));
 ```
 
+`upgradeCodeBlocks` also accepts an options object to set attributes on every player it creates. This is useful to set a shared sample folder without putting `default_path` in each SFZ text:
+
+```js
+upgradeCodeBlocks(document, { base: '/assets/samples/' });
+```
+
+| Option | Description |
+| :--- | :--- |
+| `base` | The folder of the samples, applied to every created player |
+| `keys` | The lowest and the highest key to show, such as `36-60` |
+| `readonly` | Prevent changes to the SFZ text |
+
 An example that needs attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
 
 ```html

@@ -434,6 +434,40 @@ test('upgrades wrapped Markdown code blocks and exports upgradeCodeBlocks', asyn
   await tab.close();
 });
 
+test('upgradeCodeBlocks applies options to created players', async () => {
+  const { tab } = await start('wrapped-markdown.html');
+  const attrs = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>'
+      + '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*sine</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box, { base: '/assets/samples/', keys: '36-60', readonly: true });
+    return [...box.querySelectorAll('sfizz-player')].map((p) => ({
+      base: p.getAttribute('base'),
+      keys: p.getAttribute('keys'),
+      readonly: p.hasAttribute('readonly'),
+    }));
+  });
+  assert.deepEqual(attrs, [
+    { base: '/assets/samples/', keys: '36-60', readonly: true },
+    { base: '/assets/samples/', keys: '36-60', readonly: true },
+  ]);
+
+  // Without options, no attributes are set
+  const bare = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box);
+    const p = box.querySelector('sfizz-player');
+    return { base: p.getAttribute('base'), keys: p.getAttribute('keys'), readonly: p.hasAttribute('readonly') };
+  });
+  assert.deepEqual(bare, { base: null, keys: null, readonly: false });
+  await tab.close();
+});
+
 test('removes MIDI statechange listeners on stop and cancels stop-during-start', async () => {
   const { tab, player } = await open('saw.html', () => {
     const input = Object.assign(new EventTarget(), { name: 'Test', state: 'connected', open() {} });
