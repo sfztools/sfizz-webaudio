@@ -41,6 +41,8 @@ export class Keyboard {
     this.keys = new Map();
     this.switches = new Map();
     this.start = 60; // The note of the first computer key
+    this.minOctaves = 2; // Octaves shown at least when the instrument is narrow
+    this.octaveLabel = noteName; // Text above each C, or a falsy value to hide them
     this.names = COMPUTER_KEYS.map(([, name]) => name);
     this.pointers = new Map();
     this.press = press;
@@ -104,7 +106,7 @@ export class Keyboard {
   draw(playable, keyswitches, range, { keepStart = false } = {}) {
     const sounding = new Map(playable.map(({ key, label }) => [key, label]));
     this.switches = new Map(keyswitches.map(({ key, label }) => [key, label]));
-    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys()], [...this.switches.keys()]);
+    const [low, high] = range ?? Keyboard.chooseRange([...sounding.keys()], [...this.switches.keys()], this.minOctaves);
 
     this.low = isBlack(low) ? low - 1 : low;
     this.high = isBlack(high) ? high + 1 : high;
@@ -125,10 +127,13 @@ export class Keyboard {
       const shortcut = document.createElement('kbd');
       key.append(text, shortcut);
       if (note % 12 === 0) {
-        const octave = document.createElement('span');
-        octave.className = 'octave';
-        octave.textContent = noteName(note);
-        key.append(octave);
+        const octaveText = this.octaveLabel(note);
+        if (octaveText) {
+          const octave = document.createElement('span');
+          octave.className = 'octave';
+          octave.textContent = octaveText;
+          key.append(octave);
+        }
       }
       // The black keys are inside of the white ones on their left
       (isBlack(note) ? this.element.lastElementChild : this.element).append(key);
@@ -141,7 +146,7 @@ export class Keyboard {
       this.moveTo(this.bestStart([...sounding.keys()]));
   }
 
-  static chooseRange(keys, keyswitches = []) {
+  static chooseRange(keys, keyswitches = [], minOctaves = 2) {
     const all = [...keys, ...keyswitches];
     if (all.length === 0)
       return [36, 96];
@@ -160,9 +165,9 @@ export class Keyboard {
       ];
     }
 
-    // Whole octaves, and two of them at least
+    // Whole octaves, and enough of them to keep the keys narrow
     const first = 12 * Math.floor(low / 12);
-    const last = Math.max(first + 24, 12 * Math.ceil((high + 1) / 12) - 1);
+    const last = Math.max(first + 12 * minOctaves, 12 * Math.ceil((high + 1) / 12) - 1);
     return [first, Math.min(127, last)];
   }
 
@@ -192,6 +197,29 @@ export class Keyboard {
   showNames() {
     for (const [note, { shortcut }] of this.keys)
       shortcut.textContent = this.names[note - this.start] ?? '';
+  }
+
+  /**
+   * Update the octave labels from `octaveLabel`, without redrawing the keys.
+   */
+  refreshLabels() {
+    for (const [note, { key }] of this.keys) {
+      if (note % 12 !== 0)
+        continue;
+
+      let octave = key.querySelector('.octave');
+      const text = this.octaveLabel(note);
+      if (!text) {
+        octave?.remove();
+        continue;
+      }
+      if (!octave) {
+        octave = document.createElement('span');
+        octave.className = 'octave';
+        key.append(octave);
+      }
+      octave.textContent = text;
+    }
   }
 
   /**
