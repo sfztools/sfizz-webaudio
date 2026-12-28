@@ -42,10 +42,11 @@ export class Keyboard {
     this.switches = new Map();
     this.start = 60; // The note of the first computer key
     this.showShortcuts = true;
+    this.centerShortcuts = false;
     this.minOctaves = 2; // Octaves shown at least when the instrument is narrow
     this.padding = null;
     this.octaveLabel = noteName; // Text above each C, or a falsy value to hide them
-    this.pitchLabel = (note) => note % 12 === 0 ? this.octaveLabel(note) : '';
+    this.pitchLabel = (note) => note % 12 === 0 && typeof this.octaveLabel === 'function' ? this.octaveLabel(note) : '';
     this.names = COMPUTER_KEYS.map(([, name]) => name);
     this.pointers = new Map();
     this.press = press;
@@ -137,11 +138,10 @@ export class Keyboard {
 
     if (keepStart) {
       this.showNames();
-    } else if (this.padding === null) {
-      this.moveTo(this.bestStart([...sounding.keys()]));
+    } else if (this.centerShortcuts) {
+      this.moveTo(this.centeredStart([...sounding.keys()]), { center: true });
     } else {
-      const start = Math.round((this.low + this.high - (COMPUTER_KEYS.length - 1)) / 2);
-      this.moveTo(start, { center: true });
+      this.moveTo(this.bestStart([...sounding.keys()]));
     }
   }
 
@@ -157,11 +157,12 @@ export class Keyboard {
       const last = 12 * Math.ceil((high + 1) / 12) - 1;
       const pad = 24 * Math.max(0, padding);
       const minimum = 12 * Math.max(0, minOctaves);
-      const span = Math.min(127, Math.max(last - first, minimum - pad) + pad);
+      const span = Math.min(127, Math.round(Math.max(last - first, minimum - pad) + pad));
       const middle = (first + last) / 2;
-      const start = Math.max(0, Math.min(127 - span,
-        Math.round((middle - span / 2) / 12) * 12));
-      return [start, start + span];
+      const latest = 12 * Math.floor((127 - span) / 12);
+      const start = Math.max(0, Math.min(latest, Math.round((middle - span / 2) / 12) * 12));
+      const end = Math.min(127, Math.max(last, start + span));
+      return [start, end];
     }
 
     if (high - low > 72) {
@@ -190,6 +191,25 @@ export class Keyboard {
     return starts.reduce((best, start) => {
       const gain = count(start) - count(best);
       return gain > 0 || (gain === 0 && Math.abs(start - 60) < Math.abs(best - 60)) ? start : best;
+    });
+  }
+
+  centeredStart(notes) {
+    const count = (start) => notes.filter((note) => note >= start && note < start + COMPUTER_KEYS.length
+      && note >= this.low && note <= this.high).length;
+    const starts = Array.from({ length: 10 }, (_, octave) => 12 * octave);
+    const middle = (this.low + this.high) / 2;
+    return starts.reduce((best, start) => {
+      const gain = count(start) - count(best);
+      if (gain !== 0)
+        return gain > 0 ? start : best;
+      const inside = start >= this.low && start + COMPUTER_KEYS.length - 1 <= this.high;
+      const bestInside = best >= this.low && best + COMPUTER_KEYS.length - 1 <= this.high;
+      if (inside !== bestInside)
+        return inside ? start : best;
+      const distance = Math.abs(start + (COMPUTER_KEYS.length - 1) / 2 - middle);
+      const bestDistance = Math.abs(best + (COMPUTER_KEYS.length - 1) / 2 - middle);
+      return distance < bestDistance ? start : best;
     });
   }
 
@@ -229,8 +249,8 @@ export class Keyboard {
    */
   refreshLabels() {
     for (const [note, { key }] of this.keys) {
-      let octave = key.querySelector('.octave');
-      const text = this.pitchLabel(note);
+      let octave = key.querySelector(':scope > .octave');
+      const text = typeof this.pitchLabel === 'function' ? this.pitchLabel(note) : '';
       if (!text) {
         octave?.remove();
         continue;

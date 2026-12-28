@@ -70,6 +70,63 @@ test('the opt-in breakpoint centers shortcuts and switches from 25 to 49 keys at
   await page.close();
 });
 
+test('kit shortcuts stay C-aligned and cover the playable notes', async () => {
+  const { page, errors } = await open();
+  const playable = [36, 38, 40, 42, 44, 46, 48, 50];
+  await page.locator('#preset').selectOption('kit');
+  assert.deepEqual(await shortcutNotes(page, '#playground'), Array.from({ length: 25 }, (_, i) => i + 36));
+  await setWidth(page, 480);
+  const narrow = await shortcutNotes(page, '#playground');
+  assert.equal(narrow[0], 36);
+  assert.equal(narrow[0] % 12, 0);
+  assert.ok(narrow.every((note) => note >= 24 && note <= 59));
+  assert.ok(playable.every((note) => narrow.includes(note)));
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('centered starts cover MIDI-edge instruments and explicit ranges without padding', async () => {
+  const { page, errors } = await open();
+  const result = await page.evaluate(async () => {
+    const { Keyboard } = await import('./keyboard.js');
+    const draw = (notes, range, padding = 1) => {
+      const element = document.createElement('div');
+      document.body.append(element);
+      const keyboard = new Keyboard(element, () => {}, () => {});
+      keyboard.centerShortcuts = true;
+      keyboard.minOctaves = 4;
+      keyboard.padding = padding;
+      keyboard.draw(notes.map((key) => ({ key })), [], range);
+      const result = {
+        low: keyboard.low,
+        high: keyboard.high,
+        start: keyboard.start,
+        shortcuts: [...element.querySelectorAll('kbd')].filter((shortcut) => shortcut.textContent)
+          .map((shortcut) => Number(shortcut.closest('[data-note]').dataset.note)),
+      };
+      element.remove();
+      return result;
+    };
+    return {
+      low: draw([0]),
+      high: draw([120]),
+      explicit: draw([60], [36, 84], null),
+    };
+  });
+  assert.equal(result.low.start, 0);
+  assert.ok(result.low.shortcuts.includes(0));
+  assert.equal(result.high.start, 96);
+  assert.ok(result.high.shortcuts.includes(120));
+  assert.equal(result.explicit.start, 48);
+  assert.deepEqual(result.explicit.shortcuts, CENTERED_SHORTCUTS);
+  for (const keyboard of Object.values(result)) {
+    assert.equal(keyboard.low % 12, 0);
+    assert.equal(keyboard.start % 12, 0);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test('label refreshes add and remove C/E/F/B numbers without redrawing', async () => {
   const { page, errors } = await open();
   await page.locator('#playground').evaluate((host) => {
@@ -113,6 +170,49 @@ test('label refreshes add and remove C/E/F/B numbers without redrawing', async (
   await page.close();
 });
 
+test('label refreshes isolate nested keys and accept falsy formatters', async () => {
+  const { page, errors } = await open();
+  const result = await page.evaluate(async () => {
+    const { Keyboard, noteName } = await import('./keyboard.js');
+    const element = document.createElement('div');
+    const other = document.createElement('div');
+    document.body.append(element, other);
+    const keyboard = new Keyboard(element, () => {}, () => {});
+    keyboard.pitchLabel = (note) => String(note);
+    keyboard.draw([{ key: 60 }], [], [48, 72]);
+    keyboard.pitchLabel = (note) => note % 12 === 0 ? noteName(note) : '';
+    keyboard.refreshLabels();
+    const labels = [...element.querySelectorAll('.octave')].map((label) => ({
+      note: Number(label.closest('[data-note]').dataset.note),
+      text: label.textContent,
+    }));
+    const blackLabels = element.querySelectorAll('.black .octave').length;
+    const otherKeyboard = new Keyboard(other, () => {}, () => {});
+    otherKeyboard.draw([{ key: 60 }], []);
+    otherKeyboard.octaveLabel = null;
+    otherKeyboard.refreshLabels();
+    const nullLabels = other.querySelectorAll('.octave').length;
+    otherKeyboard.octaveLabel = false;
+    otherKeyboard.refreshLabels();
+    const falseLabels = other.querySelectorAll('.octave').length;
+    otherKeyboard.pitchLabel = null;
+    otherKeyboard.refreshLabels();
+    const nullPitchLabels = other.querySelectorAll('.octave').length;
+    element.remove();
+    other.remove();
+    return { labels, blackLabels, nullLabels, falseLabels, nullPitchLabels };
+  });
+  assert.deepEqual(result, {
+    labels: [{ note: 48, text: 'C3' }, { note: 60, text: 'C4' }, { note: 72, text: 'C5' }],
+    blackLabels: 0,
+    nullLabels: 0,
+    falseLabels: 0,
+    nullPitchLabels: 0,
+  });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test('static label demos and the wide instrument show the approved direction', async () => {
   const { page, errors } = await open();
   assert.deepEqual(await labels(page, '#label-names .octave'), [
@@ -135,13 +235,13 @@ test('static label demos and the wide instrument show the approved direction', a
   assert.equal(await page.locator('#wide-instrument [data-note="21"]').count(), 1);
   assert.equal(await page.locator('#wide-instrument [data-note="108"]').count(), 1);
   assert.match(await page.locator('#wide-summary').textContent(), /128 keys · notes 0–127/);
-  assert.deepEqual(await shortcutNotes(page, '#wide-instrument'), Array.from({ length: 25 }, (_, i) => i + 52));
+  assert.deepEqual(await shortcutNotes(page, '#wide-instrument'), CENTERED_SHORTCUTS);
   assert.ok(await page.locator('#wide-instrument .keyboard').evaluate((element) => element.scrollWidth > element.clientWidth));
   const centered = await page.locator('#wide-instrument').evaluate((host) => {
     const root = host.shadowRoot;
     const board = root.querySelector('.keyboard').getBoundingClientRect();
-    const first = root.querySelector('[data-note="52"]').getBoundingClientRect();
-    const last = root.querySelector('[data-note="76"]').getBoundingClientRect();
+    const first = root.querySelector('[data-note="48"]').getBoundingClientRect();
+    const last = root.querySelector('[data-note="72"]').getBoundingClientRect();
     return Math.abs((first.left + last.right - board.left - board.right) / 2) <= 1;
   });
   assert.equal(centered, true);
@@ -195,6 +295,15 @@ test('phone layouts cap the slider by the viewport and keep the menu on screen',
   assert.equal(await page.locator('#width-value').textContent(), `1060px maximum · ${actual}px actual`);
   assert.equal(await page.locator('#playground .key').count(), 25);
   assert.deepEqual(await shortcutNotes(page, '#playground'), CENTERED_SHORTCUTS);
+  assert.ok(await page.locator('#playground .keyboard').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+  const edgesFit = await page.locator('#playground').evaluate((host) => {
+    const root = host.shadowRoot;
+    const board = root.querySelector('.keyboard').getBoundingClientRect();
+    const first = root.querySelector('[data-note="48"]').getBoundingClientRect();
+    const last = root.querySelector('[data-note="72"]').getBoundingClientRect();
+    return first.left >= board.left - 1 && last.right <= board.right + 1;
+  });
+  assert.equal(edgesFit, true);
   await page.locator('#playground .gear').click();
   const menu = await page.locator('#playground .menu').boundingBox();
   assert.ok(menu.x >= 0 && menu.x + menu.width <= 390);
@@ -205,13 +314,25 @@ test('phone layouts cap the slider by the viewport and keep the menu on screen',
   await page.close();
 });
 
-test('touch-primary devices hide shortcut hints until a key is pressed', async () => {
+test('touch-primary devices restore hints only for mapped keys outside form controls', async () => {
   const { page, errors } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true });
   assert.equal(await page.evaluate(() => navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches), true);
   assert.deepEqual(await shortcutNotes(page, '#playground'), []);
   assert.equal(await page.locator('#playground kbd:visible').count(), 0);
   assert.match(await page.locator('#range-summary').textContent(), /shortcut hints hidden/);
   await page.keyboard.press('a');
+  assert.deepEqual(await shortcutNotes(page, '#playground'), []);
+  await page.locator('#preset').focus();
+  await page.keyboard.press('z');
+  assert.deepEqual(await shortcutNotes(page, '#playground'), []);
+  await page.locator('#playground .gear').click();
+  await page.locator('#playground input[name=labels][value=numbers]').focus();
+  await page.keyboard.press('z');
+  assert.deepEqual(await shortcutNotes(page, '#playground'), []);
+  await page.locator('#playground input[name=labels][value=numbers]').evaluate((input) => input.blur());
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('z');
   assert.deepEqual(await shortcutNotes(page, '#playground'), CENTERED_SHORTCUTS);
   assert.match(await page.locator('#range-summary').textContent(), /shortcuts 48–72/);
   assert.deepEqual(errors, []);

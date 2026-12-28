@@ -38,8 +38,8 @@ keys to try them, or serve <code>web/</code> with any static file server:</p>
   <h2>1. Centered keyboard shortcuts</h2>
   <p>For a narrow instrument, demo widths <strong>above 480px</strong> show four octaves:
   <strong>one octave without shortcut hints, two octaves with shortcuts, then one octave without</strong>.
-  At <strong>480px or less</strong>, two octaves with shortcuts fill the keyboard. The 25 computer-key
-  shortcuts are centered in the displayed range.</p>
+  At <strong>480px or less</strong>, two octaves with shortcuts fill the keyboard. Shortcut blocks
+  stay on C octaves, maximize playable notes, and center as closely as possible.</p>
   <p><strong>This is a minimum, not a four-octave cap.</strong> Natural instrument ranges wider
   than the minimum retain all their notes and can expand further.</p>
   <div class="demo-controls">
@@ -61,8 +61,8 @@ keys to try them, or serve <code>web/</code> with any static file server:</p>
   contains label options only.</p>
   <p class="note">On touch-primary devices, shortcut hints are hidden using
   <code>navigator.maxTouchPoints</code> and <code>(pointer: coarse)</code>. This is only a heuristic:
-  browsers cannot reliably detect that no physical keyboard is attached. Pressing any key restores
-  the hints for hybrid devices.</p>
+  browsers cannot reliably detect that no physical keyboard is attached. Pressing a mapped playing
+  key outside form controls restores the hints for hybrid devices.</p>
 </section>
 
 <section>
@@ -94,7 +94,7 @@ keys to try them, or serve <code>web/</code> with any static file server:</p>
 </section>
 
 <script type="module">
-import { Keyboard, noteName } from './keyboard.js';
+import { Keyboard, noteName, offsetOfKey } from './keyboard.js';
 
 const NUMBER_PITCHES = new Set([0, 4, 5, 11]);
 const LABELS = {
@@ -115,13 +115,21 @@ const INSTRUMENTS = {
 const TOUCH_PRIMARY = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
 const keyboards = new Set();
 if (TOUCH_PRIMARY) {
-  document.addEventListener('keydown', () => {
+  const restoreShortcuts = (event) => {
+    const typing = event.composedPath().some((target) => target instanceof Element
+      && target.closest('textarea, input, select, [contenteditable]:not([contenteditable="false"])'));
+    if (typing)
+      return;
+    if (offsetOfKey(event.code) < 0)
+      return;
+    document.removeEventListener('keydown', restoreShortcuts);
     for (const keyboard of keyboards) {
       keyboard.showShortcuts = true;
       keyboard.showNames();
     }
     document.dispatchEvent(new Event('shortcutschange'));
-  }, { once: true });
+  };
+  document.addEventListener('keydown', restoreShortcuts);
 }
 
 const MENU_CSS = `
@@ -144,6 +152,7 @@ const MENU_CSS = `
 .menu .group-title { display: block; color: var(--quiet); font-size: 12px; }
 .menu label { display: flex; align-items: center; gap: 6px; padding: 3px 0; cursor: pointer; font-size: 13px; }
 .menu input { accent-color: var(--accent); margin: 0; }
+.white { flex-basis: var(--key-min, 26px); }
 `;
 
 function buildKeyboard(host, { bar = false, css = '' } = {}) {
@@ -164,14 +173,17 @@ function buildKeyboard(host, { bar = false, css = '' } = {}) {
       </div>
     </div>` : ''}
     <div class="board"><div class="keyboard" role="group" aria-label="Keyboard"></div></div>`;
-  const ready = new Promise((resolve) => {
-    root.querySelector('link').addEventListener('load', resolve, { once: true });
+  const link = root.querySelector('link');
+  const ready = link.sheet ? Promise.resolve() : new Promise((resolve, reject) => {
+    link.addEventListener('load', resolve, { once: true });
+    link.addEventListener('error', () => reject(new Error(`Could not load ${link.href}`)), { once: true });
   });
   const element = root.querySelector('.keyboard');
   const keyboard = new Keyboard(element,
     (note) => keyboard.light(note, true),
     (note) => keyboard.light(note, false));
   keyboard.showShortcuts = !TOUCH_PRIMARY;
+  keyboard.centerShortcuts = true;
   keyboards.add(keyboard);
   return { keyboard, element, root, ready };
 }
@@ -240,6 +252,11 @@ for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'number
     keyboard.minOctaves = desktop ? 4 : 2;
     keyboard.padding = desktop ? 1 : 0;
     keyboard.draw(instrument.keys, instrument.switches);
+    const keyCount = root.querySelectorAll('.key').length;
+    const whiteCount = root.querySelectorAll('.white').length;
+    const fit = lastWidth <= 480 && keyCount <= 25 && whiteCount > 0;
+    element.style.setProperty('--key-min', `${fit ? lastWidth / whiteCount : 26}px`);
+    keyboard.moveTo(keyboard.start, { center: true });
     widthValue.textContent = `${width.value}px maximum · ${lastWidth}px actual`;
     updateSummary();
   };

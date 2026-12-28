@@ -68,9 +68,25 @@ test('500 randomized opt-in ranges contain every note and meet the minimum', () 
       const context = { keys, switches, minimum, padding, low, high };
       assert.ok(Number.isInteger(low) && Number.isInteger(high), context);
       assert.ok(low >= 0 && high <= 127 && low <= high, context);
+      assert.ok(low % 12 === 0, context);
       assert.ok(high - low >= Math.min(127, 12 * minimum), context);
       for (const note of [...keys, ...switches])
         assert.ok(note >= low && note <= high, { note, ...context });
+    }
+  }
+});
+
+test('every opt-in endpoint pair stays contained, bounded, and C-aligned', () => {
+  for (const [minimum, padding] of [[2, 0], [4, 1], [2, 1], [4, 0], [0, 0], [1, 0], [2, 0.5]]) {
+    for (let low = 0; low <= 127; low++) {
+      for (let high = low; high <= 127; high++) {
+        const [first, last] = Keyboard.chooseRange([low, high], [], minimum, padding);
+        const valid = Number.isInteger(first) && Number.isInteger(last)
+          && first >= 0 && last <= 127 && first % 12 === 0
+          && first <= low && last >= high
+          && last - first >= Math.min(127, 12 * minimum);
+        assert.ok(valid, { low, high, minimum, padding, first, last });
+      }
     }
   }
 });
@@ -87,6 +103,11 @@ test('wide instruments expand instead of using the legacy fixed fallback', () =>
   assert.deepEqual(Keyboard.chooseRange(wide), [36, 96]);
   assert.deepEqual(Keyboard.chooseRange(wide, [], 4, 0), [12, 119]);
   assert.deepEqual(Keyboard.chooseRange(wide, [], 4, 1), [0, 127]);
+});
+
+test('top-of-MIDI ranges shift by whole octaves instead of breaking C alignment', () => {
+  assert.deepEqual(Keyboard.chooseRange([120], [], 4, 1), [72, 127]);
+  assert.deepEqual(Keyboard.chooseRange([84, 127], [], 4, 1), [48, 127]);
 });
 
 test('empty and MIDI-boundary instruments stay finite and in bounds', () => {
