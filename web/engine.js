@@ -78,6 +78,13 @@ function urlOfPath(path, url) {
 /**
  * @typedef {{ key: number, label: string | undefined }} KeyInfo
  * @typedef {{ cc: number, label: string | undefined, value: number, default: number }} ControlInfo
+ * @typedef {{ index: number, sample: string, opcodes: string }} TriggeredRegion
+ * @typedef {{
+ *   note: number,
+ *   velocity: number,
+ *   trigger: 'note-on' | 'release' | 'cc',
+ *   regions: TriggeredRegion[],
+ * }} TriggerEvent
  * @typedef {{
  *   loaded: boolean,
  *   regions: number,
@@ -140,6 +147,8 @@ export class Engine {
     this.onvoices = null;
     /** @type {((key: number) => void) | null} */
     this.onkeyswitch = null;
+    /** @type {((event: TriggerEvent) => void) | null} */
+    this.ontrigger = null;
     /** @type {((error: Error) => void) | null} */
     this.onfail = null;
     this.node = new AudioWorkletNode(context, 'sfizz', {
@@ -156,13 +165,18 @@ export class Engine {
     this.node.onprocessorerror = () => this.#fail(new Error('sfizz stopped working'));
   }
 
-  #receive({ id, result, error, voices, keyswitch }) {
+  #receive({ id, result, error, voices, keyswitch, triggers }) {
     if (voices !== undefined) {
       this.onvoices?.(voices);
       return;
     }
     if (keyswitch !== undefined) {
       this.onkeyswitch?.(keyswitch);
+      return;
+    }
+    if (triggers !== undefined) {
+      for (const event of triggers)
+        this.ontrigger?.(event);
       return;
     }
 
@@ -254,6 +268,15 @@ export class Engine {
    */
   polyAftertouch(note, value) {
     this.#send('polyAftertouch', note, value);
+  }
+
+  /**
+   * Enable or disable live voice trigger notifications (`ontrigger`).
+   *
+   * @param {boolean} enabled
+   */
+  setTrace(enabled) {
+    this.#send('setTrace', Boolean(enabled));
   }
 
   /**

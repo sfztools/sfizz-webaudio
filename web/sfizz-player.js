@@ -2,14 +2,20 @@
 
 // <sfizz-player> shows and plays an SFZ instrument. See README.md.
 
-import { Editor, dedent } from './editor.js';
+import { Editor, dedent, highlight } from './editor.js';
 import { Engine, downloadUrl, folderUrl } from './engine.js';
-import { Keyboard, offsetOfKey } from './keyboard.js';
+import { Keyboard, noteName, offsetOfKey } from './keyboard.js';
 import { connectMidi, midiAllowed, midiSupported } from './midi.js';
 
 const USUAL_CONTROLS = { 1: 'Modulation', 7: 'Volume', 10: 'Pan', 11: 'Expression', 64: 'Sustain pedal' };
 const RELOAD_DELAY = 400; // After the last change of the text, in milliseconds
+const MAX_LOG_ENTRIES = 10;
 const ALL_KEYS = Array.from({ length: 128 }, (_, key) => ({ key }));
+const NUMBER_PITCHES = new Set([0, 4, 5, 11]);
+const PITCH_LABELS = {
+  names: (note) => note % 12 === 0 ? noteName(note) : '',
+  numbers: (note) => NUMBER_PITCHES.has(note % 12) ? String(note) : '',
+};
 
 const TEMPLATE = document.createElement('template');
 TEMPLATE.innerHTML = `
@@ -27,6 +33,18 @@ TEMPLATE.innerHTML = `
     <label class="small">Velocity <input class="velocity" type="range" min="0.01" max="1" step="0.01" value="0.8"
       title="Velocity of the computer keys"></label>
     <label class="small">Volume <input class="volume" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+    <button class="gear" type="button" aria-label="Display options" aria-expanded="false">⚙</button>
+    <div class="menu" hidden>
+      <div class="group">
+        <span class="group-title">Pitch labels</span>
+        <label><input type="radio" name="labels" value="names" checked> C-only names (C3, C4…)</label>
+        <label><input type="radio" name="labels" value="numbers"> C/E/F/B numbers (48, 52, 53, 59…)</label>
+      </div>
+      <div class="group">
+        <span class="group-title">Inspector</span>
+        <label><input type="checkbox" name="log"> Region trigger log</label>
+      </div>
+    </div>
   </div>
   <progress hidden></progress>
   <ul class="problems" hidden></ul>
@@ -36,9 +54,40 @@ TEMPLATE.innerHTML = `
     <div class="keyboard" role="group" aria-label="Keyboard"></div>
     <button class="up" type="button" aria-label="Computer keys one octave up">›</button>
   </div>
+  <div class="log" role="region" aria-label="Triggered regions" hidden></div>
 </section>`;
 
 const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+const sampleBasename = (path) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+
+function parseBooleanOption(value) {
+  return !['false', 'off', '0', 'no'].includes(String(value).trim().toLowerCase());
+}
+
+function createInfoIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'log-info');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '15');
+  svg.setAttribute('height', '15');
+  svg.setAttribute('aria-hidden', 'true');
+  const ring = document.createElementNS(ns, 'circle');
+  ring.setAttribute('class', 'log-info-ring');
+  ring.setAttribute('cx', '8');
+  ring.setAttribute('cy', '8');
+  ring.setAttribute('r', '6.75');
+  const dot = document.createElementNS(ns, 'circle');
+  dot.setAttribute('class', 'log-info-mark');
+  dot.setAttribute('cx', '8');
+  dot.setAttribute('cy', '4.85');
+  dot.setAttribute('r', '0.95');
+  const stem = document.createElementNS(ns, 'path');
+  stem.setAttribute('class', 'log-info-stem');
+  stem.setAttribute('d', 'M8 7.3v4.2');
+  svg.append(ring, dot, stem);
+  return svg;
+}
 
 function isTyping(event) {
   const target = event.composedPath()[0];
@@ -49,7 +98,7 @@ function isTyping(event) {
 }
 
 export class SfizzPlayer extends HTMLElement {
-  static observedAttributes = ['base', 'keys', 'readonly', 'src'];
+  static observedAttributes = ['base', 'keys', 'log', 'readonly', 'src'];
 
   // The player which gets the computer keys and the MIDI messages
   static #active;
@@ -98,6 +147,12 @@ export class SfizzPlayer extends HTMLElement {
   #description;
   #keyswitch;
   #disconnectMidi;
+  #logEnabled = false;
+  #logHistory = [];
+  #logExpanded = false;
+  #openOpcodeIds = new Set();
+  #nextLogId = 0;
+  #menuDismiss;
 
   constructor() {
     super();
@@ -173,6 +228,16 @@ export class SfizzPlayer extends HTMLElement {
     this.#find('.down').addEventListener('click', () => this.#shift(-12));
     this.#find('.up').addEventListener('click', () => this.#shift(12));
     this.#find('.volume').addEventListener('input', () => this.#updateVolume());
+    this.#find('.gear').addEventListener('click', () => this.#toggleMenu());
+    for (const input of this.shadowRoot.querySelectorAll('.menu input[name="labels"]')) {
+      input.addEventListener('change', () => {
+        this.#keyboard.pitchLabel = PITCH_LABELS[input.value];
+        this.#keyboard.refreshLabels();
+      });
+    }
+    this.#find('.menu input[name="log"]').addEventListener('change', ({ target }) => {
+      this.#setLogEnabled(target.checked);
+    });
     // On touch screens, the sound can only start at the end of a touch
     for (const type of ['pointerdown', 'pointerup', 'focusin']) {
       this.shadowRoot.addEventListener(type, () => {
@@ -181,6 +246,7 @@ export class SfizzPlayer extends HTMLElement {
           this.#engine.context.resume();
       });
     }
+    this.#setLogEnabled(this.#defaultLogEnabled);
     this.#applyAttributes();
 
     // The browser takes a header such as <region> for an HTML tag
@@ -212,6 +278,10 @@ export class SfizzPlayer extends HTMLElement {
       this.#redrawKeyboard({ keepStart: Boolean(this.#description) });
       return;
     }
+    if (name === 'log') {
+      this.#setLogEnabled(this.#defaultLogEnabled);
+      return;
+    }
 
     this.stop();
     this.#applyAttributes();
@@ -221,6 +291,56 @@ export class SfizzPlayer extends HTMLElement {
     this.#find('.editor').hidden = this.hasAttribute('src');
     this.#find('.editor textarea').readOnly = this.hasAttribute('readonly');
     this.#redrawKeyboard();
+  }
+
+  // The region trigger log is off by default: element "log" attribute takes
+  // precedence over <meta name="sfizz-log">
+  get #defaultLogEnabled() {
+    if (this.hasAttribute('log'))
+      return parseBooleanOption(this.getAttribute('log'));
+
+    const meta = document.querySelector('meta[name="sfizz-log"]');
+    return meta ? parseBooleanOption(meta.content) : false;
+  }
+
+  #toggleMenu() {
+    if (this.#find('.menu').hidden)
+      this.#openMenu();
+    else
+      this.#closeMenu();
+  }
+
+  #openMenu() {
+    const menu = this.#find('.menu');
+    const gear = this.#find('.gear');
+    menu.hidden = false;
+    gear.setAttribute('aria-expanded', 'true');
+    const onPointerDown = (event) => {
+      const path = event.composedPath();
+      if (!path.includes(menu) && !path.includes(gear))
+        this.#closeMenu();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape')
+        this.#closeMenu();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    this.#menuDismiss = () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }
+
+  #closeMenu() {
+    const menu = this.#find('.menu');
+    if (menu.hidden)
+      return;
+
+    menu.hidden = true;
+    this.#find('.gear').setAttribute('aria-expanded', 'false');
+    this.#menuDismiss?.();
+    this.#menuDismiss = undefined;
   }
 
   #redrawKeyboard({ keepStart = false } = {}) {
@@ -295,10 +415,14 @@ export class SfizzPlayer extends HTMLElement {
     engine.context.resume();
     engine.onvoices = (voices) => { this.#showStatus(`${voices} voice${voices === 1 ? '' : 's'}`); };
     engine.onkeyswitch = (key) => this.#showKeyswitch(key);
+    engine.ontrigger = (event) => this.#recordTrigger(event);
     engine.onfail = (error) => {
       if (this.#engine === engine)
         this.#fail(error);
     };
+    if (this.#logEnabled)
+      engine.setTrace(true);
+
     this.#updateVolume();
 
     // A change of the text can cancel the first load; wait for whichever load replaces it
@@ -332,6 +456,7 @@ export class SfizzPlayer extends HTMLElement {
    */
   stop() {
     clearTimeout(this.#reloading);
+    this.#closeMenu();
     this.#disconnectMidi?.();
     this.#disconnectMidi = undefined;
     this.#engine?.close();
@@ -353,6 +478,7 @@ export class SfizzPlayer extends HTMLElement {
     this.#showKeyswitch(undefined, { emit: false });
     this.#showStatus('');
     this.#showProblems([]);
+    this.#clearLog();
   }
 
   // The base URL for samples: the element's own "base" attribute, then the
@@ -410,6 +536,7 @@ export class SfizzPlayer extends HTMLElement {
     this.#showKeyswitch(keyswitch, { emit: false });
     this.#showControls(controls);
     this.#showStatus(`${regions} region${regions === 1 ? '' : 's'}`);
+    this.#clearLog();
 
     const problems = [];
     if (!loaded || regions === 0)
@@ -490,6 +617,148 @@ export class SfizzPlayer extends HTMLElement {
       item.textContent = problem;
       return item;
     }));
+  }
+
+  #setLogEnabled(enabled) {
+    this.#logEnabled = Boolean(enabled);
+    this.#find('.menu input[name="log"]').checked = this.#logEnabled;
+    this.#find('.log').hidden = !this.#logEnabled;
+    this.#engine?.setTrace(this.#logEnabled);
+    if (!this.#logEnabled)
+      this.#clearLog();
+    else
+      this.#renderLog();
+  }
+
+  #clearLog() {
+    this.#logHistory = [];
+    this.#logExpanded = false;
+    this.#openOpcodeIds.clear();
+    this.#renderLog();
+  }
+
+  #recordTrigger(event) {
+    if (!this.#logEnabled || !event.regions?.length)
+      return;
+
+    this.#logHistory.unshift({ id: this.#nextLogId++, ...event });
+    if (this.#logHistory.length > MAX_LOG_ENTRIES) {
+      for (const removed of this.#logHistory.splice(MAX_LOG_ENTRIES))
+        this.#openOpcodeIds.delete(removed.id);
+    }
+    this.#renderLog();
+    this.dispatchEvent(new CustomEvent('trigger', { detail: event }));
+  }
+
+  #renderLog() {
+    const container = this.#find('.log');
+    if (!this.#logEnabled)
+      return;
+
+    if (this.#logHistory.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'log-empty';
+      empty.textContent = 'Play a key to log triggered regions';
+      container.replaceChildren(empty);
+      return;
+    }
+
+    const visible = this.#logExpanded ? this.#logHistory : this.#logHistory.slice(0, 1);
+    const hasHistory = this.#logHistory.length > 1;
+    const nodes = visible.map((entry, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'log-entry';
+
+      const row = document.createElement('div');
+      row.className = 'log-row';
+
+      const main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'log-main';
+      const isOpen = this.#openOpcodeIds.has(entry.id);
+      main.setAttribute('aria-expanded', String(isOpen));
+      main.title = isOpen ? 'Hide region opcodes' : 'Show region opcodes';
+      main.addEventListener('click', () => {
+        if (this.#openOpcodeIds.has(entry.id))
+          this.#openOpcodeIds.delete(entry.id);
+        else
+          this.#openOpcodeIds.add(entry.id);
+
+        this.#renderLog();
+      });
+
+      const meta = document.createElement('span');
+      meta.className = 'log-meta';
+      const noteEl = document.createElement('span');
+      noteEl.className = 'log-meta-note';
+      noteEl.textContent = noteName(entry.note);
+      meta.append(noteEl);
+      if (entry.trigger === 'note-on') {
+        meta.append(`v${Math.round(entry.velocity * 127)}`);
+      } else {
+        const tag = document.createElement('span');
+        tag.className = 'log-meta-tag';
+        tag.textContent = entry.trigger === 'release' ? 'rel' : 'cc';
+        meta.append(tag);
+      }
+      main.append(meta);
+
+      const first = entry.regions[0];
+      const sampleEl = document.createElement('span');
+      sampleEl.className = 'log-sample';
+      sampleEl.textContent = sampleBasename(first.sample) || `region #${first.index}`;
+      if (first.sample)
+        sampleEl.title = first.sample;
+      main.append(sampleEl);
+
+      if (entry.regions.length > 1) {
+        const extra = document.createElement('span');
+        extra.className = 'log-tag';
+        extra.textContent = `+${entry.regions.length - 1}`;
+        main.append(extra);
+      }
+
+      const idEl = document.createElement('span');
+      idEl.className = 'log-id';
+      idEl.textContent = `#${first.index}`;
+      main.append(idEl, createInfoIcon());
+      row.append(main);
+
+      if (hasHistory) {
+        const slot = document.createElement('span');
+        slot.className = 'log-action-slot';
+        if (idx === 0) {
+          const toggle = document.createElement('button');
+          toggle.type = 'button';
+          toggle.className = 'log-toggle';
+          toggle.setAttribute('aria-expanded', String(this.#logExpanded));
+          toggle.setAttribute('aria-label', this.#logExpanded ? 'Collapse trigger history' : 'Expand trigger history');
+          toggle.textContent = this.#logExpanded
+            ? `${this.#logHistory.length} ▴`
+            : `+${this.#logHistory.length - 1} ▾`;
+          toggle.addEventListener('click', () => {
+            this.#logExpanded = !this.#logExpanded;
+            this.#renderLog();
+          });
+          slot.append(toggle);
+        }
+        row.append(slot);
+      }
+
+      wrap.append(row);
+
+      if (isOpen) {
+        const pre = document.createElement('pre');
+        pre.className = 'log-opcodes';
+        const lines = entry.regions.map((region) => region.opcodes || `<region> sample=${region.sample}`).join('\n');
+        pre.append(...highlight(lines));
+        wrap.append(pre);
+      }
+
+      return wrap;
+    });
+
+    container.replaceChildren(...nodes);
   }
 
   // Playing
@@ -642,9 +911,10 @@ export class SfizzPlayer extends HTMLElement {
  * @param {object} [options]
  * @param {string} [options.base] Base URL for sample files, applied to every created player
  * @param {string} [options.keys] Key range to show, such as "36-60"
+ * @param {boolean} [options.log] Show the triggered-region log strip below the keyboard
  * @param {boolean} [options.readonly] Prevent changes to the SFZ text
  */
-export function upgradeCodeBlocks(root = document, { base, keys, readonly } = {}) {
+export function upgradeCodeBlocks(root = document, { base, keys, log, readonly } = {}) {
   const selector = 'pre > code.language-sfz-play, pre.language-sfz-play > code, .language-sfz-play pre > code';
   for (const code of root.querySelectorAll(selector)) {
     const wrapper = code.closest('.language-sfz-play');
@@ -657,6 +927,10 @@ export function upgradeCodeBlocks(root = document, { base, keys, readonly } = {}
       player.setAttribute('base', base);
     if (keys)
       player.setAttribute('keys', keys);
+    if (log === true)
+      player.setAttribute('log', '');
+    else if (log === false)
+      player.setAttribute('log', 'false');
     if (readonly)
       player.setAttribute('readonly', '');
     player.textContent = code.textContent;
