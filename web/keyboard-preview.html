@@ -35,11 +35,11 @@ keys to try them, or serve <code>web/</code> with any static file server:</p>
 <pre><code>node tests/server.mjs web   # then open the printed URL + /keyboard-preview.html</code></pre>
 
 <section>
-  <h2>1. Responsive minimum span</h2>
-  <p>For a narrow instrument, demo widths <strong>above 480px</strong> show at least
-  <strong>four octaves in total, including silent padding</strong>, with one silent padding octave
-  per side where space allows. At <strong>480px or less</strong>, the minimum is two octaves.
-  Whole-octave bounds keep the instrument centered as closely as possible.</p>
+  <h2>1. Centered keyboard shortcuts</h2>
+  <p>For a narrow instrument, demo widths <strong>above 480px</strong> show four octaves:
+  <strong>one octave without shortcut hints, two octaves with shortcuts, then one octave without</strong>.
+  At <strong>480px or less</strong>, two octaves with shortcuts fill the keyboard. The 25 computer-key
+  shortcuts are centered in the displayed range.</p>
   <p><strong>This is a minimum, not a four-octave cap.</strong> Natural instrument ranges wider
   than the minimum retain all their notes and can expand further.</p>
   <div class="demo-controls">
@@ -59,6 +59,10 @@ keys to try them, or serve <code>web/</code> with any static file server:</p>
   <p class="note">The slider sets a <strong>maximum</strong>, not a fixed width: a phone cannot
   become wider than its viewport. The actual keyboard width is reported above. The gear menu
   contains label options only.</p>
+  <p class="note">On touch-primary devices, shortcut hints are hidden using
+  <code>navigator.maxTouchPoints</code> and <code>(pointer: coarse)</code>. This is only a heuristic:
+  browsers cannot reliably detect that no physical keyboard is attached. Pressing any key restores
+  the hints for hybrid devices.</p>
 </section>
 
 <section>
@@ -66,7 +70,7 @@ keys to try them, or serve <code>web/</code> with any static file server:</p>
   <p>This 88-key instrument uses the opt-in four-octave minimum and one padding octave per side
   where the MIDI bounds allow. Its natural range is retained instead of being truncated to a fixed
   fallback. Grey keys outside the instrument are silent padding. The keyboard scrolls horizontally
-  when the keys cannot fit.</p>
+  when the keys cannot fit, with the shortcut block centered in the scrolling viewport.</p>
   <div id="wide-instrument"></div>
   <p id="wide-summary" class="note" aria-live="polite"></p>
 </section>
@@ -108,6 +112,18 @@ const INSTRUMENTS = {
   wide: { keys: Array.from({ length: 88 }, (_, i) => ({ key: i + 21 })), switches: [] },
 };
 
+const TOUCH_PRIMARY = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+const keyboards = new Set();
+if (TOUCH_PRIMARY) {
+  document.addEventListener('keydown', () => {
+    for (const keyboard of keyboards) {
+      keyboard.showShortcuts = true;
+      keyboard.showNames();
+    }
+    document.dispatchEvent(new Event('shortcutschange'));
+  }, { once: true });
+}
+
 const MENU_CSS = `
 .bar { position: relative; }
 .gear { padding: 4px 9px; font-size: 15px; line-height: 1; }
@@ -148,15 +164,21 @@ function buildKeyboard(host, { bar = false, css = '' } = {}) {
       </div>
     </div>` : ''}
     <div class="board"><div class="keyboard" role="group" aria-label="Keyboard"></div></div>`;
+  const ready = new Promise((resolve) => {
+    root.querySelector('link').addEventListener('load', resolve, { once: true });
+  });
   const element = root.querySelector('.keyboard');
   const keyboard = new Keyboard(element,
     (note) => keyboard.light(note, true),
     (note) => keyboard.light(note, false));
-  return { keyboard, element, root };
+  keyboard.showShortcuts = !TOUCH_PRIMARY;
+  keyboards.add(keyboard);
+  return { keyboard, element, root, ready };
 }
 
 {
-  const { keyboard, root } = buildKeyboard(document.querySelector('#wide-instrument'));
+  const { keyboard, root, ready } = buildKeyboard(document.querySelector('#wide-instrument'));
+  await ready;
   keyboard.minOctaves = 4;
   keyboard.padding = 1;
   keyboard.draw(INSTRUMENTS.wide.keys, INSTRUMENTS.wide.switches);
@@ -166,14 +188,16 @@ function buildKeyboard(host, { bar = false, css = '' } = {}) {
 }
 
 for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'numbers']]) {
-  const { keyboard } = buildKeyboard(document.querySelector(id));
+  const { keyboard, ready } = buildKeyboard(document.querySelector(id));
+  await ready;
   keyboard.pitchLabel = LABELS[style];
   keyboard.draw(INSTRUMENTS.small.keys, [], [48, 72]);
 }
 
 {
   const host = document.querySelector('#playground');
-  const { keyboard, element, root } = buildKeyboard(host, { bar: true, css: MENU_CSS });
+  const { keyboard, element, root, ready } = buildKeyboard(host, { bar: true, css: MENU_CSS });
+  await ready;
   const gear = root.querySelector('.gear');
   const menu = root.querySelector('.menu');
   const width = document.querySelector('#width');
@@ -181,7 +205,6 @@ for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'number
   const rangeSummary = document.querySelector('#range-summary');
   const state = { preset: 'single', labels: 'names' };
   let lastWidth = -1;
-  let keepStart = false;
 
   const closeMenu = () => {
     menu.hidden = true;
@@ -200,18 +223,27 @@ for (const [id, style] of [['#label-names', 'names'], ['#label-numbers', 'number
       closeMenu();
   });
 
+  const updateSummary = () => {
+    const shortcuts = [...root.querySelectorAll('kbd:not([hidden])')]
+      .filter((shortcut) => shortcut.textContent)
+      .map((shortcut) => Number(shortcut.closest('[data-note]').dataset.note));
+    const shortcutText = shortcuts.length
+      ? `shortcuts ${shortcuts[0]}–${shortcuts.at(-1)}`
+      : 'shortcut hints hidden';
+    rangeSummary.textContent = `${root.querySelectorAll('.key').length} keys · notes ${keyboard.low}–${keyboard.high}`
+      + ` · ${shortcutText} · ${keyboard.minOctaves}-octave minimum`;
+  };
   const redraw = () => {
     lastWidth = element.clientWidth;
     const desktop = lastWidth > 480;
     const instrument = INSTRUMENTS[state.preset];
     keyboard.minOctaves = desktop ? 4 : 2;
     keyboard.padding = desktop ? 1 : 0;
-    keyboard.draw(instrument.keys, instrument.switches, undefined, { keepStart });
-    keepStart = true;
+    keyboard.draw(instrument.keys, instrument.switches);
     widthValue.textContent = `${width.value}px maximum · ${lastWidth}px actual`;
-    rangeSummary.textContent = `${root.querySelectorAll('.key').length} keys · notes ${keyboard.low}–${keyboard.high}`
-      + ` · ${keyboard.minOctaves}-octave minimum · padding setting ${keyboard.padding} octave${keyboard.padding === 1 ? '' : 's'}/side`;
+    updateSummary();
   };
+  document.addEventListener('shortcutschange', updateSummary);
 
   root.querySelectorAll('input[name=labels]').forEach((input) => {
     input.addEventListener('change', () => {

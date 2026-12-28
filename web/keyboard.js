@@ -41,6 +41,7 @@ export class Keyboard {
     this.keys = new Map();
     this.switches = new Map();
     this.start = 60; // The note of the first computer key
+    this.showShortcuts = true;
     this.minOctaves = 2; // Octaves shown at least when the instrument is narrow
     this.padding = null;
     this.octaveLabel = noteName; // Text above each C, or a falsy value to hide them
@@ -134,10 +135,14 @@ export class Keyboard {
     }
     this.refreshLabels();
 
-    if (keepStart)
+    if (keepStart) {
       this.showNames();
-    else
+    } else if (this.padding === null) {
       this.moveTo(this.bestStart([...sounding.keys()]));
+    } else {
+      const start = Math.round((this.low + this.high - (COMPUTER_KEYS.length - 1)) / 2);
+      this.moveTo(start, { center: true });
+    }
   }
 
   static chooseRange(keys, keyswitches = [], minOctaves = 2, padding = null) {
@@ -191,18 +196,32 @@ export class Keyboard {
   /**
    * Set the note of the first computer key.
    */
-  moveTo(start) {
+  moveTo(start, { center = false } = {}) {
     this.start = Math.min(108, Math.max(0, start));
     this.showNames();
     // Only scroll the keyboard, and not the page
     const key = this.keys.get(this.start)?.key;
-    if (key)
-      this.element.scrollTo({ left: key.offsetLeft });
+    if (key) {
+      let left = key.offsetLeft;
+      if (center) {
+        const last = this.keys.get(Math.min(this.high, this.start + COMPUTER_KEYS.length - 1))?.key;
+        if (last) {
+          const board = this.element.getBoundingClientRect();
+          const firstBounds = key.getBoundingClientRect();
+          const lastBounds = last.getBoundingClientRect();
+          left = (firstBounds.left - board.left + lastBounds.right - board.left) / 2
+            + this.element.scrollLeft - this.element.clientWidth / 2;
+        }
+      }
+      this.element.scrollTo({ left });
+    }
   }
 
   showNames() {
-    for (const [note, { shortcut }] of this.keys)
+    for (const [note, { shortcut }] of this.keys) {
+      shortcut.hidden = !this.showShortcuts;
       shortcut.textContent = this.names[note - this.start] ?? '';
+    }
   }
 
   /**
