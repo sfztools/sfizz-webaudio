@@ -358,9 +358,9 @@ export class SfizzPlayer extends HTMLElement {
   // The base URL for samples: the element's own "base" attribute, then the
   // site-wide <meta name="sfizz-base"> tag, then the folder of the page
   get #base() {
-    return this.getAttribute('base')
-      ?? document.querySelector('meta[name="sfizz-base"]')?.content
-      ?? '.';
+    return this.getAttribute('base')?.trim()
+      || document.querySelector('meta[name="sfizz-base"]')?.content.trim()
+      || '.';
   }
 
   // Returns false if another load replaced this one
@@ -644,7 +644,7 @@ export class SfizzPlayer extends HTMLElement {
  * @param {string} [options.keys] Key range to show, such as "36-60"
  * @param {boolean} [options.readonly] Prevent changes to the SFZ text
  */
-export function upgradeCodeBlocks(root = document, options = {}) {
+export function upgradeCodeBlocks(root = document, { base, keys, readonly } = {}) {
   const selector = 'pre > code.language-sfz-play, pre.language-sfz-play > code, .language-sfz-play pre > code';
   for (const code of root.querySelectorAll(selector)) {
     const wrapper = code.closest('.language-sfz-play');
@@ -653,11 +653,11 @@ export function upgradeCodeBlocks(root = document, options = {}) {
       continue;
 
     const player = document.createElement('sfizz-player');
-    if (options.base)
-      player.setAttribute('base', options.base);
-    if (options.keys)
-      player.setAttribute('keys', options.keys);
-    if (options.readonly)
+    if (base)
+      player.setAttribute('base', base);
+    if (keys)
+      player.setAttribute('keys', keys);
+    if (readonly)
       player.setAttribute('readonly', '');
     player.textContent = code.textContent;
     container.replaceWith(player);
@@ -667,7 +667,7 @@ export function upgradeCodeBlocks(root = document, options = {}) {
 if (!customElements.get('sfizz-player')) {
   customElements.define('sfizz-player', SfizzPlayer);
   if (document.readyState === 'loading')
-    document.addEventListener('DOMContentLoaded', () => upgradeCodeBlocks());
+    document.addEventListener('DOMContentLoaded', () => upgradeCodeBlocks(), { once: true });
   else
-    upgradeCodeBlocks();
+    queueMicrotask(() => upgradeCodeBlocks());
 }

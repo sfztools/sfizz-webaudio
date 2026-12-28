@@ -71,11 +71,11 @@ upgradeCodeBlocks(document, { base: '/assets/samples/' });
 
 | Option | Description |
 | :--- | :--- |
-| `base` | The folder of the samples, applied to every created player |
-| `keys` | The lowest and the highest key to show, such as `36-60` |
-| `readonly` | Prevent changes to the SFZ text |
+| `base` | The folder of the samples, applied to every created player. |
+| `keys` | The lowest and the highest key to show, such as `36-60`. |
+| `readonly` | Prevents changes to the SFZ text. |
 
-An example that needs attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
+An example that needs its own attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
 
 ```html
 <div><sfizz-player base="https://github.com/studiorack/avl-drumkits/tree/main/Samples"><textarea>
