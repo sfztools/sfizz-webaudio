@@ -355,6 +355,14 @@ export class SfizzPlayer extends HTMLElement {
     this.#showProblems([]);
   }
 
+  // The base URL for samples: the element's own "base" attribute, then the
+  // site-wide <meta name="sfizz-base"> tag, then the folder of the page
+  get #base() {
+    return this.getAttribute('base')?.trim()
+      || document.querySelector('meta[name="sfizz-base"]')?.content.trim()
+      || '.';
+  }
+
   // Returns false if another load replaced this one
   #load() {
     const engine = this.#engine;
@@ -363,7 +371,7 @@ export class SfizzPlayer extends HTMLElement {
     const task = (async () => {
       try {
         const url = src === null
-          ? new URL('inline.sfz', folderUrl(this.getAttribute('base') ?? '.'))
+          ? new URL('inline.sfz', folderUrl(this.#base))
           : downloadUrl(src);
         const description = await engine.load(url, {
           text: src === null ? this.#editor.text : undefined,
@@ -631,8 +639,12 @@ export class SfizzPlayer extends HTMLElement {
  * `<sfizz-player>` elements. Useful to call again after client-side navigation.
  *
  * @param {ParentNode} [root=document]
+ * @param {object} [options]
+ * @param {string} [options.base] Base URL for sample files, applied to every created player
+ * @param {string} [options.keys] Key range to show, such as "36-60"
+ * @param {boolean} [options.readonly] Prevent changes to the SFZ text
  */
-export function upgradeCodeBlocks(root = document) {
+export function upgradeCodeBlocks(root = document, { base, keys, readonly } = {}) {
   const selector = 'pre > code.language-sfz-play, pre.language-sfz-play > code, .language-sfz-play pre > code';
   for (const code of root.querySelectorAll(selector)) {
     const wrapper = code.closest('.language-sfz-play');
@@ -641,6 +653,12 @@ export function upgradeCodeBlocks(root = document) {
       continue;
 
     const player = document.createElement('sfizz-player');
+    if (base)
+      player.setAttribute('base', base);
+    if (keys)
+      player.setAttribute('keys', keys);
+    if (readonly)
+      player.setAttribute('readonly', '');
     player.textContent = code.textContent;
     container.replaceWith(player);
   }
@@ -649,7 +667,7 @@ export function upgradeCodeBlocks(root = document) {
 if (!customElements.get('sfizz-player')) {
   customElements.define('sfizz-player', SfizzPlayer);
   if (document.readyState === 'loading')
-    document.addEventListener('DOMContentLoaded', () => upgradeCodeBlocks());
+    document.addEventListener('DOMContentLoaded', () => upgradeCodeBlocks(), { once: true });
   else
-    upgradeCodeBlocks();
+    queueMicrotask(() => upgradeCodeBlocks());
 }

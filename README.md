@@ -30,6 +30,12 @@ The visitor presses Start or a key of the keyboard to hear it. Only the scripts 
 | `keys` | The lowest and the highest key to show, such as `36-60`. They are chosen from the instrument by default. |
 | `readonly` | Prevents the changes to the text. |
 
+A site can also set a default base for every player on the page with a meta tag. The `base` attribute of each player takes precedence over it:
+
+```html
+<meta name="sfizz-base" content="/assets/samples/">
+```
+
 `base` and `src` can be the addresses that GitHub shows in the browser. For example, this plays samples from a repository:
 
 ```html
@@ -57,7 +63,19 @@ import { upgradeCodeBlocks } from 'https://sfztools.github.io/sfizz-webaudio/sfi
 upgradeCodeBlocks(document.querySelector('main'));
 ```
 
-An example that needs attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
+`upgradeCodeBlocks` also accepts an options object to set attributes on every player it creates. This is useful to set a shared sample folder without putting `default_path` in each SFZ text:
+
+```js
+upgradeCodeBlocks(document, { base: '/assets/samples/' });
+```
+
+| Option | Description |
+| :--- | :--- |
+| `base` | The folder of the samples, applied to every created player. |
+| `keys` | The lowest and the highest key to show, such as `36-60`. |
+| `readonly` | Prevents changes to the SFZ text. |
+
+An example that needs its own attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
 
 ```html
 <div><sfizz-player base="https://github.com/studiorack/avl-drumkits/tree/main/Samples"><textarea>

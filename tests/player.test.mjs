@@ -61,6 +61,10 @@ const files = {
     <region> sw_last=12 sw_label=Low sample=*sine
     <region> sw_last=13 sw_label=High sample=*saw</textarea></sfizz-player>`),
   '/wrapped-markdown.html': page('<div class="language-sfz-play highlight"><pre><code>&lt;region&gt; sample=*sine key=60\n</code></pre></div>'),
+  '/markdown-options.html': '<!DOCTYPE html><script type="module">import { upgradeCodeBlocks } from "/sfizz-player.js"; upgradeCodeBlocks(document, { base: "/library/Samples/", keys: "48-59", readonly: true });</script><pre><code class="language-sfz-play">&lt;region&gt; key=50 sample=level #1.wav</code></pre>',
+  '/meta-base.html': '<!DOCTYPE html><meta name="sfizz-base" content="/library/Samples/"><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=nowhere/../level #1.wav</textarea></sfizz-player><pre><code class="language-sfz-play">&lt;region&gt; key=60 sample=level #1.wav</code></pre>',
+  '/meta-base-override.html': '<!DOCTYPE html><meta name="sfizz-base" content="/wrong/"><script type="module" src="/sfizz-player.js"></script><sfizz-player base="/library/Samples/"><textarea><region> key=60 sample=nowhere/../level #1.wav</textarea></sfizz-player>',
+  '/library/Samples/meta-base-empty.html': '<!DOCTYPE html><meta name="sfizz-base" content=""><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=level #1.wav</textarea></sfizz-player>',
   '/engine.html': '<!DOCTYPE html><script type="module" src="/engine.js"></script>',
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
@@ -432,6 +436,81 @@ test('upgrades wrapped Markdown code blocks and exports upgradeCodeBlocks', asyn
   });
   assert.equal(count, 1);
   await tab.close();
+});
+
+test('upgradeCodeBlocks applies options on initial load and dynamically', async () => {
+  // Initial page load via static import + upgradeCodeBlocks(document, options)
+  {
+    const { tab, player, status } = await start('markdown-options.html');
+    await waitForText(status, '1 region');
+    assert.equal(await player.locator('.problems').isHidden(), true);
+    assert.equal(await player.locator('[data-note]').count(), 12);
+    assert.equal(await player.locator('textarea').evaluate((el) => el.readOnly), true);
+    await tab.close();
+  }
+
+  const { tab } = await start('wrapped-markdown.html');
+  const attrs = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>'
+      + '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*sine</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box, { base: '/assets/samples/', keys: '36-60', readonly: true });
+    return [...box.querySelectorAll('sfizz-player')].map((p) => ({
+      base: p.getAttribute('base'),
+      keys: p.getAttribute('keys'),
+      readonly: p.hasAttribute('readonly'),
+    }));
+  });
+  assert.deepEqual(attrs, [
+    { base: '/assets/samples/', keys: '36-60', readonly: true },
+    { base: '/assets/samples/', keys: '36-60', readonly: true },
+  ]);
+
+  // Without options, no attributes are set
+  const bare = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box);
+    const p = box.querySelector('sfizz-player');
+    return { base: p.getAttribute('base'), keys: p.getAttribute('keys'), readonly: p.hasAttribute('readonly') };
+  });
+  assert.deepEqual(bare, { base: null, keys: null, readonly: false });
+  await tab.close();
+});
+
+test('meta name="sfizz-base" sets base, element attribute overrides it, empty falls back to page folder', async () => {
+  // Meta tag provides the base for both HTML players and upgraded Markdown code blocks
+  {
+    const { tab, player, status } = await start('meta-base.html');
+    await waitForText(status, '1 region');
+    assert.equal(await player.locator('.problems').isHidden(), true);
+    const second = tab.locator('sfizz-player').nth(1);
+    await second.locator('.start').click();
+    await second.locator('.start').waitFor({ state: 'hidden' });
+    await waitForText(second.locator('.status'), '1 region');
+    assert.equal(await second.locator('.problems').isHidden(), true);
+    await tab.close();
+  }
+
+  // Element's own base attribute takes precedence over the meta tag
+  {
+    const { tab, player, status } = await start('meta-base-override.html');
+    await waitForText(status, '1 region');
+    assert.equal(await player.locator('.problems').isHidden(), true);
+    await tab.close();
+  }
+
+  // Empty meta content falls back to the folder of the page
+  {
+    const { tab, player, status } = await start('library/Samples/meta-base-empty.html');
+    await waitForText(status, '1 region');
+    assert.equal(await player.locator('.problems').isHidden(), true);
+    await tab.close();
+  }
 });
 
 test('removes MIDI statechange listeners on stop and cancels stop-during-start', async () => {
