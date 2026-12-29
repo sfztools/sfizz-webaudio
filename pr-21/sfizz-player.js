@@ -33,7 +33,7 @@ TEMPLATE.innerHTML = `
     <label class="small">Velocity <input class="velocity" type="range" min="0.01" max="1" step="0.01" value="0.8"
       title="Velocity of the computer keys"></label>
     <label class="small">Volume <input class="volume" type="range" min="0" max="1" step="0.01" value="0.6"></label>
-    <button class="gear" type="button" aria-label="Display options" aria-expanded="false">⚙</button>
+    <button class="gear" type="button" aria-label="Display options" aria-expanded="false"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M6.87 3.28 L7 1.32 L9 1.32 L9.13 3.28 L10.53 3.86 L12.02 2.57 L13.43 3.98 L12.14 5.47 L12.72 6.87 L14.68 7 L14.68 9 L12.72 9.13 L12.14 10.53 L13.43 12.02 L12.02 13.43 L10.53 12.14 L9.13 12.72 L9 14.68 L7 14.68 L6.87 12.72 L5.47 12.14 L3.98 13.43 L2.57 12.02 L3.86 10.53 L3.28 9.13 L1.32 9 L1.32 7 L3.28 6.87 L3.86 5.47 L2.57 3.98 L3.98 2.57 L5.47 3.86 Z M8 5.7 a2.3 2.3 0 1 0 0 4.6 a2.3 2.3 0 1 0 0 -4.6 Z"/></svg></button>
     <div class="menu" hidden>
       <div class="group">
         <span class="group-title">Pitch labels</span>
