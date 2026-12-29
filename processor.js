@@ -6,6 +6,7 @@
 import createSfizz from './sfizz.js';
 
 const BLOCK_SIZE = 128;
+const TRIGGER_TYPES = ['note-on', 'release', 'cc'];
 
 // The audio thread has no clock in most browsers, and sfizz reads it
 globalThis.performance ??= { now: () => currentTime * 1000 };
@@ -14,6 +15,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
     super();
     this.voices = 0;
+    this.tracing = false;
     this.closed = false;
     this.ready = this.start(processorOptions.wasm);
     // Avoid unhandled rejections if startup fails before any message arrives
@@ -112,6 +114,34 @@ class SfizzProcessor extends AudioWorkletProcessor {
 
   // Playing
 
+  setTrace(enabled) {
+    this.tracing = Boolean(enabled);
+    this.sfizz._engine_set_trace(this.tracing);
+  }
+
+  flushTriggers() {
+    if (!this.tracing || this.sfizz._engine_num_triggers() === 0)
+      return;
+
+    const triggers = [];
+    for (const line of this.list('engine_take_triggers')) {
+      const [regionText, noteText, velocityText, typeText] = line.split('\t');
+      const index = Number(regionText);
+      const note = Number(noteText);
+      const velocity = Number(velocityText);
+      const trigger = TRIGGER_TYPES[Number(typeText)] ?? 'note-on';
+      const sample = this.query(`/region${index}/sample`) ?? '';
+      const opcodes = this.sfizz.ccall('engine_region_opcodes', 'string', ['number'], [index]);
+      const last = triggers.at(-1);
+      if (last && last.note === note && last.velocity === velocity && last.trigger === trigger)
+        last.regions.push({ index, sample, opcodes });
+      else
+        triggers.push({ note, velocity, trigger, regions: [{ index, sample, opcodes }] });
+    }
+    if (triggers.length)
+      this.port.postMessage({ triggers });
+  }
+
   noteOn(note, velocity) {
     this.sfizz._engine_note_on(note, velocity);
     const keyswitch = this.query('/sw/last/current');
@@ -119,10 +149,19 @@ class SfizzProcessor extends AudioWorkletProcessor {
       this.keyswitch = keyswitch;
       this.port.postMessage({ keyswitch });
     }
+    this.flushTriggers();
   }
 
-  noteOff(note, velocity) { this.sfizz._engine_note_off(note, velocity); }
-  cc(cc, value) { this.sfizz._engine_cc(cc, value); }
+  noteOff(note, velocity) {
+    this.sfizz._engine_note_off(note, velocity);
+    this.flushTriggers();
+  }
+
+  cc(cc, value) {
+    this.sfizz._engine_cc(cc, value);
+    this.flushTriggers();
+  }
+
   pitchWheel(value) { this.sfizz._engine_pitch_wheel(value); }
   aftertouch(value) { this.sfizz._engine_aftertouch(value); }
   polyAftertouch(note, value) { this.sfizz._engine_poly_aftertouch(note, value); }
@@ -145,6 +184,7 @@ class SfizzProcessor extends AudioWorkletProcessor {
       this.voices = voices;
       this.port.postMessage({ voices });
     }
+    this.flushTriggers();
     return true;
   }
 }
