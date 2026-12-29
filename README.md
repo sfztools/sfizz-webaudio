@@ -28,12 +28,16 @@ The visitor presses Start or a key of the keyboard to hear it. Only the scripts 
 | `base` | The folder of the samples and the included files. It is the folder of the page by default. |
 | `src` | The address of an SFZ file, to play it instead of a text. |
 | `keys` | The lowest and the highest key to show, such as `36-60`. They are chosen from the instrument by default. |
+| `labels` | Pitch labels on the keyboard: `names` (C-only names such as `C3`, `C4`, default) or `numbers` (MIDI note numbers on C, E, F, and B). Can also be changed from the `⚙` display menu. |
+| `log` | Shows the triggered-region log strip below the keyboard (off by default; use `log="false"` to override `<meta name="sfizz-log">`). Can also be toggled from the `⚙` display menu. |
 | `readonly` | Prevents the changes to the text. |
 
-A site can also set a default base for every player on the page with a meta tag. The `base` attribute of each player takes precedence over it:
+A site can also set site-wide defaults for every player on the page with meta tags. The corresponding attribute on each player takes precedence over them:
 
 ```html
 <meta name="sfizz-base" content="/assets/samples/">
+<meta name="sfizz-labels" content="numbers">
+<meta name="sfizz-log" content="true">
 ```
 
 `base` and `src` can be the addresses that GitHub shows in the browser. For example, this plays samples from a repository:
@@ -73,6 +77,8 @@ upgradeCodeBlocks(document, { base: '/assets/samples/' });
 | :--- | :--- |
 | `base` | The folder of the samples, applied to every created player. |
 | `keys` | The lowest and the highest key to show, such as `36-60`. |
+| `labels` | Pitch labels on the keyboard (`names` or `numbers`). |
+| `log` | Show (`true`) or hide (`false`) the triggered-region log strip. |
 | `readonly` | Prevents changes to the SFZ text. |
 
 An example that needs its own attributes has to be in HTML. In MkDocs, put it inside a `<div>`, which keeps Markdown away from the SFZ text:
@@ -95,6 +101,7 @@ The player follows the light or dark [`color-scheme`](https://developer.mozilla.
 const player = document.querySelector('sfizz-player');
 player.addEventListener('load', ({ detail }) => console.log(detail.regions, detail.controls));
 player.addEventListener('keyswitch', ({ detail }) => console.log(detail.key, detail.name));
+player.addEventListener('trigger', ({ detail }) => console.log(detail.note, detail.regions));
 player.addEventListener('error', ({ detail }) => console.error(detail));
 
 player.text = '<region> sample=*saw cutoff=1200';
@@ -114,7 +121,7 @@ player.stop();
 | `player.press(note, velocity?, source?)` | Triggers a note (`velocity` in `0–1`, default `0.8`). |
 | `player.release(note, source?, velocity?)` | Releases a note pressed with the same `source`. |
 | `player.receiveMidi(bytes)` | Handles a raw MIDI message such as `[0x90, 60, 100]`. |
-| `load` / `keyswitch` / `error` | `CustomEvent`s fired with the instrument description, `{ key, name }`, or `Error` in `event.detail`. |
+| `load` / `keyswitch` / `trigger` / `error` | `CustomEvent`s fired with the instrument description, `{ key, name }`, `{ note, velocity, trigger, regions }` (when logging is enabled), or `Error` in `event.detail`. |
 
 ### Using `Engine` without the UI
 
@@ -148,7 +155,7 @@ engine.volume.gain.value = 0.5; // GainNode connected to engine.node
 engine.close();
 ```
 
-`Engine` exposes `onvoices`, `onkeyswitch`, and `onfail` callbacks, and `engine.load()` returns `{ loaded, regions, unknownOpcodes, keys, keyswitches, keyswitch, controls, missing }`.
+`Engine` exposes `onvoices`, `onkeyswitch`, `ontrigger` (enabled via `engine.setTrace(true)`), and `onfail` callbacks, and `engine.load()` returns `{ loaded, regions, unknownOpcodes, keys, keyswitches, keyswitch, controls, missing }`.
 
 ## Link to an instrument
 

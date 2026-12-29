@@ -16,7 +16,7 @@ export function dedent(text) {
   return lines.map((line) => line.slice(indent)).join('\n');
 }
 
-function highlight(text) {
+export function highlight(text) {
   const pattern = /(?<comment>\/\/.*|\/\*[^]*?\*\/)|(?<header><\w+>)|(?<directive>#(?:define|include)\b)|(?<opcode>[\w$]+(?==))/g;
   const nodes = [];
   let end = 0;
@@ -27,8 +27,7 @@ function highlight(text) {
     nodes.push(text.slice(end, match.index), span);
     end = match.index + match[0].length;
   }
-  // A last empty line only shows with something after it
-  nodes.push(`${text.slice(end)}\n`);
+  nodes.push(text.slice(end));
   return nodes;
 }
 
@@ -65,6 +64,7 @@ export class Editor {
   }
 
   showColors() {
-    this.colors.replaceChildren(...highlight(this.text));
+    // A last empty line only shows with something after it
+    this.colors.replaceChildren(...highlight(this.text), '\n');
   }
 }

@@ -65,6 +65,14 @@ const files = {
   '/meta-base.html': '<!DOCTYPE html><meta name="sfizz-base" content="/library/Samples/"><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=nowhere/../level #1.wav</textarea></sfizz-player><pre><code class="language-sfz-play">&lt;region&gt; key=60 sample=level #1.wav</code></pre>',
   '/meta-base-override.html': '<!DOCTYPE html><meta name="sfizz-base" content="/wrong/"><script type="module" src="/sfizz-player.js"></script><sfizz-player base="/library/Samples/"><textarea><region> key=60 sample=nowhere/../level #1.wav</textarea></sfizz-player>',
   '/library/Samples/meta-base-empty.html': '<!DOCTYPE html><meta name="sfizz-base" content=""><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=level #1.wav</textarea></sfizz-player>',
+  '/log.html': page(`<sfizz-player log base="/library/Samples"><textarea>
+    <group> lokey=48 hikey=72 ampeg_release=0.15
+    <region> lovel=1 hivel=63 sample=*sine
+    <region> lovel=64 hivel=127 sample=level #1.wav
+    <region> lovel=64 hivel=127 sample=*saw volume=-12
+    <region> trigger=release sample=*triangle volume=-18</textarea></sfizz-player>`),
+  '/meta-log.html': '<!DOCTYPE html><meta name="sfizz-log" content="true"><script type="module" src="/sfizz-player.js"></script><sfizz-player><textarea><region> key=60 sample=*sine</textarea></sfizz-player><sfizz-player log="false"><textarea><region> key=60 sample=*saw</textarea></sfizz-player>',
+  '/meta-labels.html': '<!DOCTYPE html><meta name="sfizz-labels" content="numbers"><script type="module" src="/sfizz-player.js"></script><sfizz-player keys="48-72"><textarea><region> key=60 sample=*sine</textarea></sfizz-player><sfizz-player keys="48-72" labels="names"><textarea><region> key=60 sample=*saw</textarea></sfizz-player>',
   '/engine.html': '<!DOCTYPE html><script type="module" src="/engine.js"></script>',
   // The sample comes from an included file, inherits from its group, and is in another folder
   '/library/Programs/main.sfz': '#define $FOLDER Samples\n<control> label_cc30=Room label_key36=Kick\n#include "map/drums.sfzh"\n',
@@ -541,5 +549,249 @@ test('removes MIDI statechange listeners on stop and cancels stop-during-start',
   assert.equal(await tab.evaluate(() => window.midiListenerCount()), 1);
   await player.evaluate((el) => el.stop());
   assert.equal(await tab.evaluate(() => window.midiListenerCount()), 0);
+  await tab.close();
+});
+
+test('gear menu switches pitch labels and closes on Escape or outside click', async () => {
+  const { tab, player } = await open('saw.html');
+  const gear = player.locator('.gear');
+  const menu = player.locator('.menu');
+
+  assert.equal(await menu.isHidden(), true);
+  await gear.click();
+  assert.equal(await menu.isVisible(), true);
+  assert.equal(await gear.getAttribute('aria-expanded'), 'true');
+
+  // Switch to MIDI note numbers (C, E, F, B)
+  await menu.locator('input[name="labels"][value="numbers"]').check();
+  assert.equal(await player.locator('[data-note="60"] > .octave').textContent(), '60');
+  assert.equal(await player.locator('[data-note="64"] > .octave').textContent(), '64');
+  assert.equal(await player.locator('[data-note="65"] > .octave').textContent(), '65');
+  assert.equal(await player.locator('[data-note="71"] > .octave').textContent(), '71');
+
+  // Escape closes the menu
+  await tab.keyboard.press('Escape');
+  assert.equal(await menu.isHidden(), true);
+  assert.equal(await gear.getAttribute('aria-expanded'), 'false');
+
+  // Reopen, switch back to names, close by clicking outside
+  await gear.click();
+  await menu.locator('input[name="labels"][value="names"]').check();
+  assert.equal(await player.locator('[data-note="60"] > .octave').textContent(), 'C4');
+  assert.equal(await player.locator('[data-note="64"] > .octave').count(), 0);
+  await player.locator('.editor').click();
+  assert.equal(await menu.isHidden(), true);
+  await tab.close();
+});
+
+test('region trigger log shows non-repeating history, multi-layer/release opcodes, and respects opt-in options', async () => {
+  // Off by default, can be enabled from the gear menu
+  {
+    const { tab, player } = await start('saw.html');
+    assert.equal(await player.locator('.log').isHidden(), true);
+    await player.locator('.gear').click();
+    await player.locator('.menu input[name="log"]').check();
+    assert.equal(await player.locator('.log').isVisible(), true);
+    await player.evaluate((el) => { el.press(60, 0.8); el.release(60); });
+    await waitForText(player.locator('.log'), '*saw');
+    await player.locator('.menu input[name="log"]').uncheck();
+    assert.equal(await player.locator('.log').isHidden(), true);
+    await tab.close();
+  }
+
+  // <meta name="sfizz-log"> enables logging site-wide; log="false" overrides it
+  {
+    const { tab } = await open('meta-log.html');
+    assert.equal(await tab.locator('sfizz-player').nth(0).locator('.log').isVisible(), true);
+    assert.equal(await tab.locator('sfizz-player').nth(1).locator('.log').isHidden(), true);
+    await tab.close();
+  }
+
+  // upgradeCodeBlocks supports { log: true / false }
+  {
+    const { tab } = await open('wrapped-markdown.html');
+    const result = await tab.evaluate(async () => {
+      const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+      const box = document.createElement('div');
+      box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>';
+      document.body.append(box);
+      upgradeCodeBlocks(box, { log: true });
+      const p = box.querySelector('sfizz-player');
+      return { hasLog: p.hasAttribute('log'), visible: !p.shadowRoot.querySelector('.log').hidden };
+    });
+    assert.deepEqual(result, { hasLog: true, visible: true });
+    await tab.close();
+  }
+
+  // Multi-layer velocity trigger, release trigger, non-repeating history expansion, inline opcodes, and 10-entry cap
+  {
+    const { tab, player } = await start('log.html');
+    const log = player.locator('.log');
+    assert.equal(await log.isVisible(), true);
+
+    const events = await player.evaluate(async (el) => {
+      const seen = [];
+      el.addEventListener('trigger', ({ detail }) => seen.push(detail));
+      el.press(60, 0.3);  // region 0: *sine
+      el.release(60);     // region 3: release *triangle
+      await new Promise((r) => setTimeout(r, 80));
+      el.press(64, 0.9);  // regions 1 & 2: level #1.wav + *saw
+      el.release(64);     // region 3: release *triangle
+      await new Promise((r) => setTimeout(r, 120));
+      return seen;
+    });
+    assert.ok(events.length >= 4);
+    assert.ok(events.some((e) => e.trigger === 'note-on' && e.regions.length === 2));
+    assert.ok(events.some((e) => e.trigger === 'release' && e.regions[0].sample === '*triangle'));
+
+    // Collapsed shows only 1 row (latest trigger: release *triangle)
+    assert.equal(await log.locator('.log-entry').count(), 1);
+    await waitForText(log.locator('.log-entry').first(), '*triangle');
+    assert.equal(await log.locator('.log-toggle').textContent(), '+3 ▾');
+
+    // Expand history: row 0 stays in place without duplication (4 total rows, not 5)
+    await log.locator('.log-toggle').click();
+    assert.equal(await log.locator('.log-entry').count(), 4);
+    assert.equal(await log.locator('.log-toggle').textContent(), '4 ▴');
+
+    // Row 1 is the multi-layer E4 hit (level #1.wav +1)
+    const multiRow = log.locator('.log-entry').nth(1);
+    assert.match(await multiRow.textContent(), /level #1\.wav/);
+    assert.match(await multiRow.textContent(), /\+1/);
+
+    // Clicking the multi-layer row opens its resolved syntax-highlighted opcodes for both regions
+    await multiRow.locator('.log-main').click();
+    const opcodes = await multiRow.locator('.log-opcodes').textContent();
+    assert.match(opcodes, /<region>.*sample=level #1\.wav.*ampeg_release=0\.15/);
+    assert.match(opcodes, /<region>.*sample=\*saw.*volume=-12/);
+
+    // Triggering >10 events caps history at 10
+    await player.evaluate(async (el) => {
+      for (let i = 0; i < 8; i++) {
+        el.press(60 + (i % 5), 0.25);
+        el.release(60 + (i % 5));
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    assert.equal(await log.locator('.log-entry').count(), 10);
+    await tab.close();
+  }
+});
+
+test('Engine.setTrace emits live trigger events with resolved opcodes', async () => {
+  const tab = await browser.newPage();
+  tab.setDefaultTimeout(15000);
+  await tab.goto(`${server.url}/engine.html`);
+  const triggered = await tab.evaluate(async () => {
+    const { Engine } = await import('/engine.js');
+    const context = new AudioContext();
+    await context.resume();
+    const engine = await Engine.create({ context, destination: null });
+    const seen = [];
+    engine.ontrigger = (event) => seen.push(event);
+    engine.setTrace(true);
+    await engine.load('/library/Samples/', {
+      text: '<group> lokey=48 hikey=72\n<region> sample=*saw cutoff=900',
+    });
+    engine.noteOn(60, 0.75);
+    await new Promise((resolve) => { setTimeout(resolve, 150); });
+    engine.noteOff(60);
+    engine.close();
+    await context.close();
+    return seen;
+  });
+  assert.equal(triggered.length, 1);
+  assert.equal(triggered[0].note, 60);
+  assert.equal(triggered[0].trigger, 'note-on');
+  assert.equal(triggered[0].regions[0].sample, '*saw');
+  assert.match(triggered[0].regions[0].opcodes, /cutoff1?=900/);
+  await tab.close();
+});
+
+test('meta name="sfizz-labels" and labels attribute configure pitch labels without restarting', async () => {
+  const { tab } = await open('meta-labels.html');
+  const first = tab.locator('sfizz-player').nth(0);
+  const second = tab.locator('sfizz-player').nth(1);
+
+  // Meta tag sets MIDI note numbers by default and checks the matching menu radio
+  assert.equal(await first.locator('[data-note="60"] > .octave').textContent(), '60');
+  assert.equal(await first.locator('[data-note="64"] > .octave').textContent(), '64');
+  assert.equal(await first.locator('.menu input[name="labels"][value="numbers"]').isChecked(), true);
+
+  // Element labels="names" overrides the meta tag
+  assert.equal(await second.locator('[data-note="60"] > .octave').textContent(), 'C4');
+  assert.equal(await second.locator('[data-note="64"] > .octave').count(), 0);
+  assert.equal(await second.locator('.menu input[name="labels"][value="names"]').isChecked(), true);
+
+  // Changing labels while running keeps the engine alive and updates labels
+  await second.locator('.start').click();
+  await second.locator('.start').waitFor({ state: 'hidden' });
+  await second.evaluate((el) => el.setAttribute('labels', 'numbers'));
+  assert.equal(await second.evaluate((el) => el.ready), true);
+  assert.equal(await second.locator('[data-note="60"] > .octave').textContent(), '60');
+  assert.equal(await second.locator('[data-note="64"] > .octave').textContent(), '64');
+
+  // upgradeCodeBlocks supports { labels }
+  const upgraded = await tab.evaluate(async () => {
+    const { upgradeCodeBlocks } = await import('/sfizz-player.js');
+    const box = document.createElement('div');
+    box.innerHTML = '<pre class="language-sfz-play"><code>&lt;region&gt; sample=*saw</code></pre>';
+    document.body.append(box);
+    upgradeCodeBlocks(box, { labels: 'names' });
+    const p = box.querySelector('sfizz-player');
+    return { attr: p.getAttribute('labels'), c4: p.shadowRoot.querySelector('[data-note="60"] > .octave')?.textContent };
+  });
+  assert.deepEqual(upgraded, { attr: 'names', c4: 'C4' });
+  await tab.close();
+});
+
+test('hides keyboard shortcut hints on touch-primary devices until a mapped key is pressed', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const tab = await context.newPage();
+  tab.setDefaultTimeout(15000);
+  await tab.goto(`${server.url}/two.html`);
+  const first = tab.locator('sfizz-player').nth(0);
+  const second = tab.locator('sfizz-player').nth(1);
+
+  assert.equal(await tab.evaluate(() => navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches), true);
+  assert.equal(await first.locator('kbd:visible').count(), 0);
+  assert.equal(await second.locator('kbd:visible').count(), 0);
+
+  // Unmapped keys and mapped keys inside form controls keep shortcuts hidden
+  await tab.keyboard.press('a');
+  assert.equal(await first.locator('kbd:visible').count(), 0);
+  await first.locator('.gear').click();
+  await first.locator('.menu input[name="labels"][value="names"]').focus();
+  await tab.keyboard.press('z');
+  assert.equal(await first.locator('kbd:visible').count(), 0);
+  await tab.keyboard.press('Escape');
+  await tab.evaluate(() => document.activeElement?.blur());
+
+  // Pressing a mapped playing key outside form controls restores hints across all players
+  await tab.keyboard.press('z');
+  assert.ok(await first.locator('kbd:visible').count() > 0);
+  assert.ok(await second.locator('kbd:visible').count() > 0);
+  await context.close();
+});
+
+test('pointer clicks span soft velocities (< 26) near the top to full velocity at the bottom', async () => {
+  const { tab, player } = await start('log.html');
+  const key = player.locator('[data-note="60"]');
+
+  await key.hover({ position: { x: 10, y: 12 } });
+  await tab.mouse.down();
+  await waitForText(player.locator('.log-entry').first(), '*sine');
+  const soft = await player.locator('.log-meta').first().textContent();
+  await tab.mouse.up();
+  const softVel = Number(soft.match(/v(\d+)/)?.[1]);
+  assert.ok(softVel >= 1 && softVel <= 15, `expected soft velocity <= 15 near top of key, got ${soft}`);
+
+  await key.hover({ position: { x: 10, y: 130 } });
+  await tab.mouse.down();
+  await waitForText(player.locator('.log-entry').first(), 'level #1.wav');
+  const loud = await player.locator('.log-meta').first().textContent();
+  await tab.mouse.up();
+  const loudVel = Number(loud.match(/v(\d+)/)?.[1]);
+  assert.equal(loudVel, 127);
   await tab.close();
 });
