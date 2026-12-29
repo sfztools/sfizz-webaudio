@@ -85,9 +85,9 @@ export class Keyboard {
 
     this.pointers.set(event.pointerId, note);
     if (note !== undefined) {
-      // Louder towards the bottom of the key
+      // Louder towards the bottom of the key, spanning the full MIDI velocity range
       const { top, height } = key.getBoundingClientRect();
-      const velocity = Math.min(1, Math.max(0.01, 0.2 + 0.8 * (event.clientY - top) / (0.9 * height)));
+      const velocity = Math.min(1, Math.max(1 / 127, (event.clientY - top - 0.05 * height) / (0.85 * height)));
       this.press(note, velocity, source);
     }
   }
