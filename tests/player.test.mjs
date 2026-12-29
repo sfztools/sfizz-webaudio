@@ -773,3 +773,25 @@ test('hides keyboard shortcut hints on touch-primary devices until a mapped key 
   assert.ok(await second.locator('kbd:visible').count() > 0);
   await context.close();
 });
+
+test('pointer clicks span soft velocities (< 26) near the top to full velocity at the bottom', async () => {
+  const { tab, player } = await start('log.html');
+  const key = player.locator('[data-note="60"]');
+
+  await key.hover({ position: { x: 10, y: 12 } });
+  await tab.mouse.down();
+  await waitForText(player.locator('.log-entry').first(), '*sine');
+  const soft = await player.locator('.log-meta').first().textContent();
+  await tab.mouse.up();
+  const softVel = Number(soft.match(/v(\d+)/)?.[1]);
+  assert.ok(softVel >= 1 && softVel <= 15, `expected soft velocity <= 15 near top of key, got ${soft}`);
+
+  await key.hover({ position: { x: 10, y: 130 } });
+  await tab.mouse.down();
+  await waitForText(player.locator('.log-entry').first(), 'level #1.wav');
+  const loud = await player.locator('.log-meta').first().textContent();
+  await tab.mouse.up();
+  const loudVel = Number(loud.match(/v(\d+)/)?.[1]);
+  assert.equal(loudVel, 127);
+  await tab.close();
+});
