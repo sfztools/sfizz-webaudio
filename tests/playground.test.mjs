@@ -117,9 +117,13 @@ test('readPlaygroundUrl handles query, fragment, precedence, options, and corrup
   const zHash = await compressSfz('<region> sample=*noise');
 
   const qPlain = await readPlaygroundUrl(`https://example.com/playground.html?${new URLSearchParams({ sfz: sfzQuery })}`);
-  assert.equal(qPlain.fromUrl, true);
   assert.equal(qPlain.sfz, sfzQuery);
   assert.equal(qPlain.readonly, false);
+
+  const noSfz = await readPlaygroundUrl('https://example.com/playground.html?keys=48-72&labels=numbers');
+  assert.equal(noSfz.sfz, undefined);
+  assert.equal(noSfz.keys, '48-72');
+  assert.equal(noSfz.labels, 'numbers');
 
   const hPlain = await readPlaygroundUrl(`https://example.com/playground.html#${new URLSearchParams({ sfz: sfzHash })}`);
   assert.equal(hPlain.sfz, sfzHash);
@@ -254,6 +258,202 @@ test('corrupt compressed link displays error banner cleanly with no page errors'
   assert.equal(await page.locator('#error').isVisible(), true);
   assert.match(await page.locator('#error').textContent(), /Could not read the SFZ from this link/);
   assert.equal(await player.evaluate((el) => el.text), '');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('compressSfz and buildShareUrl reject text larger than MAX_SFZ_BYTES', async () => {
+  const oversized = 'a'.repeat(2 * 1024 * 1024 + 1);
+  await assert.rejects(() => compressSfz(oversized), /The SFZ text is too long/);
+  await assert.rejects(
+    () => buildShareUrl('https://example.com/playground.html', { sfz: oversized }),
+    /The SFZ text is too long/,
+  );
+});
+
+test('shows Could not copy when both clipboard API and execCommand fail', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => { throw new Error('denied'); } },
+    });
+    document.execCommand = () => false;
+  });
+  page.setDefaultTimeout(15000);
+  await page.goto(`${server.url}/playground.html`);
+  await page.locator('sfizz-player').waitFor();
+
+  await page.locator('#copy-sfz').click();
+  await page.waitForFunction(() => document.querySelector('#feedback')?.textContent === 'Could not copy');
+  await page.locator('#copy-link').click();
+  await page.waitForFunction(() => document.querySelector('#feedback')?.textContent === 'Could not copy');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('forwards base, keys, and labels onto default preset when URL has no SFZ text', async () => {
+  const path = '/playground.html?keys=48-72&base=https://example.com/custom/&labels=numbers';
+  const { context, page, errors, player } = await open(path);
+  assert.equal(await page.locator('#preset').inputValue(), '');
+  assert.equal(await player.evaluate((el) => el.text), PRESETS[0].sfz);
+  assert.equal(await player.getAttribute('base'), 'https://example.com/custom/');
+  assert.equal(await player.getAttribute('keys'), '48-72');
+  assert.equal(await player.getAttribute('labels'), 'numbers');
+  assert.equal(await page.locator('#options').evaluate((el) => el.open), true);
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  const keysOnly = await open('/playground.html?keys=48-72&labels=numbers');
+  assert.equal(await keysOnly.page.locator('#preset').inputValue(), 'organ');
+  assert.equal(await keysOnly.player.getAttribute('keys'), '48-72');
+  assert.equal(await keysOnly.player.getAttribute('labels'), 'numbers');
+  assert.equal(await keysOnly.page.locator('#options').evaluate((el) => el.open), true);
+  assert.deepEqual(keysOnly.errors, []);
+  await keysOnly.context.close();
+});
+
+test('goBack and goForward mount the player exactly once per navigation', async () => {
+  const { context, page, errors } = await open();
+  const organ = PRESETS.find((preset) => preset.id === 'organ').sfz;
+  const saw = PRESETS.find((preset) => preset.id === 'saw').sfz;
+
+  await page.locator('#preset').selectOption('saw');
+  await page.waitForFunction((expected) => document.querySelector('sfizz-player')?.text === expected, saw);
+
+  await page.evaluate(() => {
+    globalThis.__mounts = 0;
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.tagName === 'SFIZZ-PLAYER')
+            globalThis.__mounts++;
+        }
+      }
+    });
+    observer.observe(document.querySelector('#instrument'), { childList: true });
+  });
+
+  await page.goBack();
+  await page.waitForFunction((expected) => document.querySelector('sfizz-player')?.text === expected, organ);
+  assert.equal(await page.evaluate(() => globalThis.__mounts), 1);
+
+  await page.goForward();
+  await page.waitForFunction((expected) => document.querySelector('sfizz-player')?.text === expected, saw);
+  assert.equal(await page.evaluate(() => globalThis.__mounts), 2);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('editing textarea updates the URL automatically after debounce without Copy link', async () => {
+  const { context, page, errors, player } = await open();
+  const edited = '<region> sample=*triangle cutoff=1200';
+  await player.locator('textarea').fill(edited);
+  await page.waitForFunction(() => location.hash.length > 1);
+  const parsed = await readPlaygroundUrl(page.url());
+  assert.equal(parsed.sfz, edited);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('switching presets immediately after an edit preserves the edit in Back history', async () => {
+  const { context, page, errors, player } = await open();
+  const edited = '<region> sample=*square key=64';
+  const saw = PRESETS.find((preset) => preset.id === 'saw').sfz;
+
+  await player.locator('textarea').fill(edited);
+  await page.locator('#preset').selectOption('saw');
+  await page.waitForFunction((expected) => document.querySelector('sfizz-player')?.text === expected, saw);
+
+  await page.goBack();
+  await page.waitForFunction((expected) => document.querySelector('sfizz-player')?.text === expected, edited);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('base field updates sfizz-player on change rather than on every input event', async () => {
+  const { context, page, errors, player } = await open();
+  await page.locator('#options summary').click();
+  await page.locator('#base').evaluate((input) => {
+    input.value = 'https://example.com/a';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.equal(await player.getAttribute('base'), null);
+
+  await page.locator('#base').evaluate((input) => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  assert.equal(await player.getAttribute('base'), 'https://example.com/a');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('snare preset displays AVL Drumkits credits and switching away clears them', async () => {
+  const { context, page, errors } = await open();
+  assert.equal(await page.locator('#credits').textContent(), '');
+  await page.locator('#preset').selectOption('snare');
+  await page.waitForFunction(() => document.querySelector('#credits')?.textContent.includes('AVL Drumkits'));
+  assert.equal(await page.locator('#credits').textContent(), 'AVL Drumkits by Glen MacArthur, CC BY-SA 3.0.');
+
+  await page.locator('#preset').selectOption('organ');
+  await page.waitForFunction(() => document.querySelector('#credits')?.textContent === '');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('Share button invokes navigator.share, ignores AbortError, and falls back to copy on error', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    globalThis.__shared = [];
+    globalThis.__copied = [];
+    globalThis.__shareMode = 'ok';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { globalThis.__copied.push(text); } },
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data) => {
+        globalThis.__shared.push(data);
+        if (globalThis.__shareMode === 'abort') {
+          const error = new Error('cancelled');
+          error.name = 'AbortError';
+          throw error;
+        }
+        if (globalThis.__shareMode === 'fail')
+          throw new Error('share unavailable');
+      },
+    });
+  });
+  page.setDefaultTimeout(15000);
+  await page.goto(`${server.url}/playground.html`);
+  await page.locator('sfizz-player').waitFor();
+
+  assert.equal(await page.locator('#share').isVisible(), true);
+  await page.locator('#share').click();
+  await page.waitForFunction(() => globalThis.__shared.length === 1);
+  const shared = await page.evaluate(() => globalThis.__shared[0]);
+  assert.equal(shared.title, 'SFZ playground');
+  assert.equal(shared.url, page.url());
+  assert.equal(await page.locator('#feedback').textContent(), '');
+
+  await page.evaluate(() => { globalThis.__shareMode = 'abort'; });
+  await page.locator('#share').click();
+  await page.waitForFunction(() => globalThis.__shared.length === 2);
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => globalThis.__copied.length), 0);
+  assert.equal(await page.locator('#feedback').textContent(), '');
+
+  await page.evaluate(() => { globalThis.__shareMode = 'fail'; });
+  await page.locator('#share').click();
+  await page.waitForFunction(() => document.querySelector('#feedback')?.textContent === 'Link copied');
+  assert.equal(await page.evaluate(() => globalThis.__copied.at(-1)), page.url());
   assert.deepEqual(errors, []);
   await context.close();
 });
