@@ -3,6 +3,7 @@
 Plays [SFZ](https://sfzformat.com) instruments in web pages with [sfizz](https://github.com/sfztools/sfizz), compiled to WebAssembly.
 
 - **Examples in a page**: <https://sfztools.github.io/sfizz-webaudio/> shows SFZ text that can be changed and played, with a keyboard and the controls of the example.
+- **Playground**: <https://sfztools.github.io/sfizz-webaudio/playground.html> edits and shares inline SFZ snippets as a link, with optional compression.
 - **Whole instruments**: <https://sfztools.github.io/sfizz-webaudio/player.html> loads an SFZ file and its samples from the web, and plays it with a MIDI keyboard.
 
 It is a set of static files, so any host works, GitHub Pages included. No special HTTP header is needed.
@@ -165,6 +166,15 @@ No page is needed to share a whole instrument. Give the address of its SFZ file 
 https://sfztools.github.io/sfizz-webaudio/player.html?sfz=https://github.com/studiorack/avl-drumkits/blob/main/Black_Pearl_5pc.sfz
 ```
 
+To share an inline SFZ snippet without hosting a file, link to the playground with `sfz` (plain URL-encoded text) or `z` (`deflate-raw` + base64url compressed text) in either the query string or the `#` fragment. Fragment links stay in the browser and avoid server URL length limits, and the **Copy link** button generates them automatically:
+
+```
+https://sfztools.github.io/sfizz-webaudio/playground.html?sfz=%3Cregion%3E%20sample%3D*saw%20cutoff%3D800
+https://sfztools.github.io/sfizz-webaudio/playground.html#z=…
+```
+
+The playground also forwards optional `base`, `keys`, `labels`, `log`, and `readonly` parameters to `<sfizz-player>`. When a parameter appears in both the query string and the fragment, the fragment takes precedence.
+
 ## Self-hosting
 
 The `https://sfztools.github.io/sfizz-webaudio/` URL tracks `main`. To pin a version or serve from your own host, copy the built files from `build/site` (or the `www` branch) into one folder:
@@ -172,7 +182,7 @@ The `https://sfztools.github.io/sfizz-webaudio/` URL tracks `main`. To pin a ver
 - **Engine only**: `engine.js`, `processor.js`, `sfizz.js`, `sfizz.wasm`
 - **With `<sfizz-player>`**: add `sfizz-player.js`, `sfizz-player.css`, `editor.js`, `keyboard.js`, `midi.js`
 
-(`index.html`, `player.html`, `player.js`, and `page.css` are only for the demo site.)
+(`index.html`, `player.html`, `player.js`, `playground.html`, `playground.js`, and `page.css` are only for the demo site.)
 
 ## Limits
 
@@ -209,6 +219,6 @@ npm test
 | `web/engine.js` | Downloads the files, and talks to the audio thread |
 | `web/sfizz-player.js` | The `<sfizz-player>` element |
 | `web/editor.js`, `web/keyboard.js`, `web/midi.js` | The SFZ text, the piano keyboard, and the MIDI devices of the player |
-| `web/index.html`, `web/player.html` | The two pages of the site |
+| `web/index.html`, `web/player.html`, `web/playground.html`, `web/playground.js` | The three pages of the site |
 
 A change on `main` is published to GitHub Pages through the `www` branch.

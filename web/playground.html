@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFZ playground</title>
+<link rel="stylesheet" href="page.css">
+<script type="module" src="sfizz-player.js"></script>
+<script type="module" src="playground.js"></script>
+</head>
+<body>
+<h1>SFZ playground</h1>
+<p>Edit an SFZ instrument right in the page and share it as a link — no file hosting or copy-pasting required.
+Press <b>Start</b> or a key to hear it.</p>
+<div class="toolbar">
+  <select id="preset" aria-label="Preset"></select>
+  <button id="copy-link" type="button">Copy link</button>
+  <button id="copy-sfz" type="button">Copy SFZ</button>
+  <button id="share" type="button" hidden>Share…</button>
+  <span id="feedback" class="note" role="status" aria-live="polite"></span>
+</div>
+<details id="options" class="options">
+  <summary>Samples folder &amp; options</summary>
+  <label class="option-row">Samples folder (<code>base</code>)
+    <input id="base" type="url" placeholder="https://…/samples/">
+  </label>
+  <label class="option-row">Key range (<code>keys</code>)
+    <input id="keys" type="text" placeholder="36-60">
+  </label>
+</details>
+<p id="error" class="error" role="alert" hidden></p>
+<div id="instrument"></div>
+<p class="note" id="credits"></p>
+<p class="note">Links accept plain <code>?sfz=…</code> or compressed <code>#z=…</code> (deflate-raw, base64url) in either the query string or the fragment, plus optional <code>base</code>, <code>keys</code>, <code>labels</code>, <code>log</code>, and <code>readonly</code> parameters. Fragment links stay in the browser and avoid server URL length limits.
+See also the <a href="index.html">examples</a> and the <a href="player.html">instrument player</a>.</p>
+</body>
+</html>
