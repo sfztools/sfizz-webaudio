@@ -1,0 +1,32 @@
+:root { color-scheme: light dark; }
+body {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 16px 64px;
+  background: light-dark(#fff, #1c2128);
+  color: light-dark(#24292f, #cdd9e5);
+  font: 16px/1.55 system-ui, sans-serif;
+}
+h1 { margin: 0 0 8px; font-size: 28px; }
+h2 { margin: 40px 0 8px; font-size: 20px; }
+a { color: light-dark(#0b6bcb, #6cb6ff); }
+code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+body > pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: light-dark(#f6f8fa, #22272e); }
+form { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+select, input[type=url], form button { padding: 6px 10px; font: inherit; }
+input[type=url] { flex: 1; min-width: 220px; }
+.note { color: light-dark(#59636e, #909dab); font-size: 14px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
+.toolbar select, .toolbar button { padding: 6px 10px; font: inherit; }
+.options { margin: 8px 0 12px; font-size: 14px; }
+.options summary { cursor: pointer; color: light-dark(#59636e, #909dab); }
+.option-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.option-row input { flex: 1; min-width: 200px; padding: 6px 10px; font: inherit; }
+.error {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: light-dark(#fff8c5, #3b3220);
+  overflow-wrap: anywhere;
+}
+
