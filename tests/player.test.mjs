@@ -795,3 +795,28 @@ test('pointer clicks span soft velocities (< 26) near the top to full velocity a
   assert.equal(loudVel, 127);
   await tab.close();
 });
+
+test('playground plays the drawbar organ from both ?sfz= and compressed #z= links', async () => {
+  const { PRESETS, compressSfz } = await import('../web/playground.js');
+  const organ = PRESETS.find((preset) => preset.id === 'organ').sfz;
+  const compressed = await compressSfz(organ);
+
+  for (const path of [
+    `playground.html?${new URLSearchParams({ sfz: organ })}`,
+    `playground.html#${new URLSearchParams({ z: compressed })}`,
+  ]) {
+    const { tab, player, status } = await start(path);
+    assert.equal(await status.textContent(), '18 regions');
+    const controlLabels = await player.locator('.controls label span').allTextContents();
+    assert.ok(controlLabels.includes("Bass 16'"), `missing Bass 16' control in ${controlLabels}`);
+    assert.ok(controlLabels.includes('Rotary'), `missing Rotary control in ${controlLabels}`);
+    assert.ok(controlLabels.includes('Tone'), `missing Tone control in ${controlLabels}`);
+    assert.match(await player.locator('.keyswitch').textContent(), /Slow rotary/);
+
+    await player.evaluate((el) => el.press(60, 0.8));
+    assert.ok(await peak(player) > 0.01, `expected audible output for ${path}`);
+    await player.evaluate((el) => el.release(60));
+    await tab.close();
+  }
+});
+

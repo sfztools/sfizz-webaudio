@@ -109,6 +109,7 @@ jobs:
 
           - **Examples page**: ${PREVIEW_URL}/
           - **Instrument player**: ${PREVIEW_URL}/player.html
+          - **Playground**: ${PREVIEW_URL}/playground.html
 
           _(Updated for commit \`${HEAD_SHA::7}\`; removed automatically when this PR closes.)_
           EOF
