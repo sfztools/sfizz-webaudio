@@ -80,6 +80,7 @@ ampeg_release=0.3
     name: 'Snare velocity layers',
     base: 'https://github.com/studiorack/avl-drumkits/blob/b06cb2c27359cbc68a830a82bddced05bd73d1a0/',
     keys: '36-60',
+    credits: 'AVL Drumkits by Glen MacArthur, CC BY-SA 3.0.',
     sfz: `<control> default_path=Samples/
 
 // The same snare, tuned by the key
@@ -97,471 +98,295 @@ ampeg_release=0.3
   },
 ];
 
-const SHARE_SYNC_DELAY = 400;
+const SYNC_DELAY = 400; // After the last change, in milliseconds
 const FEEDBACK_DELAY = 2500;
 const B64_CHUNK_SIZE = 0x8000;
 const FALSE_VALUES = new Set(['false', '0', 'off', 'no']);
 const READ_ERROR = 'Could not read the SFZ from this link. It may be incomplete or corrupted.';
+const TOO_LONG_ERROR = 'The SFZ text is too long';
 
 export function bytesToBase64Url(bytes) {
   let binary = '';
-  for (let i = 0; i < bytes.length; i += B64_CHUNK_SIZE) {
-    const chunk = bytes.subarray(i, i + B64_CHUNK_SIZE);
-    binary += String.fromCharCode(...chunk);
-  }
+  for (let i = 0; i < bytes.length; i += B64_CHUNK_SIZE)
+    binary += String.fromCharCode(...bytes.subarray(i, i + B64_CHUNK_SIZE));
+
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export function base64UrlToBytes(encoded) {
-  const normalized = String(encoded).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
-  if (normalized.length % 4 === 1 || /[^A-Za-z0-9+/=]/.test(normalized))
-    throw new Error('Invalid base64url data');
-
-  const padLength = (4 - (normalized.length % 4)) % 4;
-  const padded = normalized.endsWith('=') ? normalized : normalized + '='.repeat(padLength);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++)
-    bytes[i] = binary.charCodeAt(i);
-
-  return bytes;
+  const binary = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-function concatBytes(chunks, totalLength) {
-  const output = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output;
-}
+// Stops at a size, because a short link can expand to a very long text
+async function transform(bytes, stream, maxBytes = Infinity) {
+  let total = 0;
+  const limit = new TransformStream({
+    transform(chunk, controller) {
+      total += chunk.byteLength;
+      if (total > maxBytes)
+        throw new Error(TOO_LONG_ERROR);
 
-async function pipeStream(input, stream, maxOutputBytes = Infinity) {
-  const writer = stream.writable.getWriter();
-  const reader = stream.readable.getReader();
-
-  const writePromise = (async () => {
-    try {
-      if (input.byteLength > 0)
-        await writer.write(input);
-
-      await writer.close();
-    } catch (error) {
-      await writer.abort(error).catch(() => {});
-      throw error;
-    }
-  })();
-
-  const readPromise = (async () => {
-    const chunks = [];
-    let total = 0;
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done)
-          break;
-
-        total += value.byteLength;
-        if (total > maxOutputBytes) {
-          const error = new Error('SFZ payload exceeds maximum allowed size');
-          await reader.cancel(error).catch(() => {});
-          await writer.abort(error).catch(() => {});
-          throw error;
-        }
-        chunks.push(value);
-      }
-      return concatBytes(chunks, total);
-    } catch (error) {
-      await reader.cancel(error).catch(() => {});
-      throw error;
-    }
-  })();
-
-  const [, output] = await Promise.all([writePromise, readPromise]);
-  return output;
+      controller.enqueue(chunk);
+    },
+  });
+  const output = new Blob([bytes]).stream().pipeThrough(stream).pipeThrough(limit);
+  return new Uint8Array(await new Response(output).arrayBuffer());
 }
 
 export async function compressSfz(text) {
-  const input = new TextEncoder().encode(String(text));
-  const compressed = await pipeStream(input, new CompressionStream('deflate-raw'));
-  return bytesToBase64Url(compressed);
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.byteLength > MAX_SFZ_BYTES)
+    throw new Error(TOO_LONG_ERROR);
+
+  return bytesToBase64Url(await transform(bytes, new CompressionStream('deflate-raw')));
 }
 
 export async function decompressSfz(encoded) {
-  const input = base64UrlToBytes(encoded);
-  const output = await pipeStream(input, new DecompressionStream('deflate-raw'), MAX_SFZ_BYTES);
-  return new TextDecoder('utf-8', { fatal: true }).decode(output);
+  const bytes = await transform(base64UrlToBytes(encoded), new DecompressionStream('deflate-raw'), MAX_SFZ_BYTES);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-function getParam(hashParams, searchParams, key) {
-  if (hashParams.has(key))
-    return hashParams.get(key);
+/** The state in a link. "sfz" is undefined if the link has no SFZ text. */
+export async function readPlaygroundUrl(address) {
+  const { hash, searchParams } = new URL(address);
+  const sources = [new URLSearchParams(hash.slice(1)), searchParams]; // The fragment goes first
+  const get = (key) => sources.find((params) => params.has(key))?.get(key);
+  const source = sources.find((params) => params.has('z') || params.has('sfz'));
 
-  if (searchParams.has(key))
-    return searchParams.get(key);
+  let sfz = source?.get('sfz') ?? undefined;
+  if (source?.has('z')) {
+    try {
+      sfz = await decompressSfz(source.get('z'));
+    } catch (error) {
+      if (error.message === TOO_LONG_ERROR)
+        throw error;
 
-  return undefined;
-}
-
-export async function readPlaygroundUrl(urlLike) {
-  const url = new URL(urlLike);
-  const searchParams = new URLSearchParams(url.search);
-  const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
-
-  let fromUrl = false;
-  let sfz;
-  try {
-    if (hashParams.has('z')) {
-      fromUrl = true;
-      sfz = await decompressSfz(hashParams.get('z'));
-    } else if (hashParams.has('sfz')) {
-      fromUrl = true;
-      sfz = hashParams.get('sfz');
-    } else if (searchParams.has('z')) {
-      fromUrl = true;
-      sfz = await decompressSfz(searchParams.get('z'));
-    } else if (searchParams.has('sfz')) {
-      fromUrl = true;
-      sfz = searchParams.get('sfz');
+      throw new Error(READ_ERROR);
     }
-  } catch {
-    throw new Error(READ_ERROR);
   }
 
-  const base = getParam(hashParams, searchParams, 'base') || undefined;
-  const keys = getParam(hashParams, searchParams, 'keys') || undefined;
-  const labels = getParam(hashParams, searchParams, 'labels') || undefined;
-  const log = getParam(hashParams, searchParams, 'log');
-  const readonlyRaw = getParam(hashParams, searchParams, 'readonly');
-  const readonly = readonlyRaw !== undefined && !FALSE_VALUES.has(readonlyRaw.trim().toLowerCase());
-
+  const readonly = get('readonly');
   return {
-    fromUrl,
     sfz,
-    base,
-    keys,
-    labels,
-    log,
-    readonly,
+    base: get('base') || undefined,
+    keys: get('keys') || undefined,
+    labels: get('labels') || undefined,
+    log: get('log'),
+    readonly: readonly !== undefined && !FALSE_VALUES.has(readonly.trim().toLowerCase()),
   };
 }
 
-export async function buildShareUrl(baseHref, state = {}) {
-  const url = new URL(baseHref);
-  url.search = '';
-  url.hash = '';
-
-  const sfz = state.sfz ?? '';
-  const plainPair = ['sfz', sfz];
-  const plainEncoded = new URLSearchParams([plainPair]).toString();
-
-  let primaryPair = plainPair;
-  if (typeof CompressionStream === 'function') {
-    const compressed = await compressSfz(sfz);
-    const compressedPair = ['z', compressed];
-    const compressedEncoded = new URLSearchParams([compressedPair]).toString();
-    if (compressedEncoded.length < plainEncoded.length)
-      primaryPair = compressedPair;
+export async function buildShareUrl(address, { sfz, base, keys, labels, log, readonly }) {
+  const plain = new URLSearchParams({ sfz });
+  const compressed = new URLSearchParams({ z: await compressSfz(sfz) });
+  const params = compressed.toString().length < plain.toString().length ? compressed : plain;
+  for (const [key, value] of Object.entries({ base, keys, labels, log, readonly: readonly ? '1' : undefined })) {
+    if (value !== undefined)
+      params.set(key, value);
   }
 
-  const params = new URLSearchParams([primaryPair]);
-  const base = state.base?.trim();
-  const keys = state.keys?.trim();
-  const labels = state.labels?.trim();
-  const log = state.log;
-
-  if (base)
-    params.set('base', base);
-  if (keys)
-    params.set('keys', keys);
-  if (labels)
-    params.set('labels', labels);
-  if (log !== undefined)
-    params.set('log', log);
-  if (state.readonly)
-    params.set('readonly', '1');
-
-  url.hash = params.toString();
+  const url = new URL(address);
+  url.search = '';
+  url.hash = params;
   return url.href;
 }
 
-function findMatchingPreset(sfz, base) {
-  const normalizedBase = base?.trim() || undefined;
-  return PRESETS.find((preset) => preset.sfz === sfz && (preset.base || undefined) === normalizedBase);
-}
-
 async function copyText(text) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // Fall through to execCommand fallback
-    }
-  }
-
-  const helper = document.createElement('textarea');
-  helper.value = text;
-  helper.setAttribute('readonly', '');
-  helper.style.position = 'fixed';
-  helper.style.top = '-9999px';
-  helper.style.left = '-9999px';
-  document.body.append(helper);
-  helper.select();
   try {
-    document.execCommand('copy');
-  } finally {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const helper = document.createElement('textarea');
+    helper.value = text;
+    helper.readOnly = true;
+    helper.style.cssText = 'position: fixed; top: -9999px';
+    document.body.append(helper);
+    helper.select();
+    const copied = document.execCommand('copy');
     helper.remove();
+    return copied;
   }
 }
 
-if (typeof document !== 'undefined' && document.querySelector('#instrument')) {
-  const presetSelect = document.querySelector('#preset');
-  const copyLinkButton = document.querySelector('#copy-link');
-  const copySfzButton = document.querySelector('#copy-sfz');
-  const shareButton = document.querySelector('#share');
-  const feedbackEl = document.querySelector('#feedback');
-  const optionsDetails = document.querySelector('#options');
-  const baseInput = document.querySelector('#base');
-  const keysInput = document.querySelector('#keys');
-  const errorEl = document.querySelector('#error');
-  const container = document.querySelector('#instrument');
-
-  presetSelect.append(
-    new Option('Presets…', ''),
-    ...PRESETS.map(({ id, name }) => new Option(name, id)),
-  );
-
-  if (typeof navigator.share === 'function')
-    shareButton.hidden = false;
+function setupPage() {
+  const find = (selector) => document.querySelector(selector);
+  const presetSelect = find('#preset');
+  const shareButton = find('#share');
+  const inputs = { base: find('#base'), keys: find('#keys') };
 
   let player;
-  let current = {
-    base: undefined,
-    keys: undefined,
-    labels: undefined,
-    log: undefined,
-    readonly: false,
-  };
+  let current; // The options of the link which have no input in the page
   let loadToken = 0;
   let syncToken = 0;
   let syncTimer;
   let feedbackTimer;
 
+  presetSelect.append(new Option('Presets…', ''), ...PRESETS.map(({ id, name }) => new Option(name, id)));
+  shareButton.hidden = !navigator.share;
+
   function showFeedback(message) {
     clearTimeout(feedbackTimer);
-    feedbackEl.textContent = message;
-    feedbackTimer = setTimeout(() => { feedbackEl.textContent = ''; }, FEEDBACK_DELAY);
+    find('#feedback').textContent = message;
+    feedbackTimer = setTimeout(() => { find('#feedback').textContent = ''; }, FEEDBACK_DELAY);
   }
 
   function showError(message) {
-    errorEl.textContent = message;
-    errorEl.hidden = !message;
+    find('#error').textContent = message;
+    find('#error').hidden = !message;
   }
 
-  function getState() {
-    return {
-      sfz: player?.text ?? '',
-      base: baseInput.value.trim() || undefined,
-      keys: keysInput.value.trim() || undefined,
-      labels: current.labels,
-      log: current.log,
-      readonly: current.readonly,
-    };
-  }
+  const getState = () => ({
+    ...current,
+    sfz: player.text,
+    base: inputs.base.value.trim() || undefined,
+    keys: inputs.keys.value.trim() || undefined,
+  });
 
-  function syncPresetSelection() {
-    const match = findMatchingPreset(player?.text ?? '', baseInput.value);
-    presetSelect.value = match ? match.id : '';
+  function showPreset() {
+    const { sfz, base } = getState();
+    const preset = PRESETS.find((candidate) => candidate.sfz === sfz && candidate.base === base);
+    presetSelect.value = preset?.id ?? '';
+    find('#credits').textContent = preset?.credits ?? '';
   }
 
   function cancelSync() {
     clearTimeout(syncTimer);
+    syncTimer = undefined;
     syncToken++;
   }
 
-  async function syncUrlNow() {
+  async function syncUrl() {
     cancelSync();
     const token = syncToken;
-    const url = await buildShareUrl(location.href, getState());
-    if (token !== syncToken)
-      return url;
-
-    history.replaceState(null, '', url);
-    return url;
-  }
-
-  function scheduleSyncUrl() {
-    clearTimeout(syncTimer);
-    const token = ++syncToken;
-    syncTimer = setTimeout(async () => {
+    try {
       const url = await buildShareUrl(location.href, getState());
       if (token === syncToken)
         history.replaceState(null, '', url);
-    }, SHARE_SYNC_DELAY);
+
+      return url;
+    } catch (error) {
+      if (token === syncToken)
+        showError(error.message);
+
+      return undefined;
+    }
   }
 
-  function applyOptionalAttr(element, name, value) {
-    if (value !== undefined && value !== '')
-      element.setAttribute(name, value);
-    else if (value === '')
-      element.setAttribute(name, '');
+  function syncUrlSoon() {
+    cancelSync();
+    syncTimer = setTimeout(syncUrl, SYNC_DELAY);
+  }
+
+  function setOption(name, value) {
+    if (value === undefined)
+      player.removeAttribute(name);
     else
-      element.removeAttribute(name);
+      player.setAttribute(name, value);
   }
 
-  function mountPlayer(state) {
-    current = {
-      base: state.base,
-      keys: state.keys,
-      labels: state.labels,
-      log: state.log,
-      readonly: Boolean(state.readonly),
-    };
-    const next = document.createElement('sfizz-player');
-    applyOptionalAttr(next, 'base', current.base);
-    applyOptionalAttr(next, 'keys', current.keys);
-    applyOptionalAttr(next, 'labels', current.labels);
-    applyOptionalAttr(next, 'log', current.log);
-    if (current.readonly)
-      next.setAttribute('readonly', '');
+  function show({ sfz = '', base, keys, labels, log, readonly }) {
+    current = { labels, log, readonly };
+    inputs.base.value = base ?? '';
+    inputs.keys.value = keys ?? '';
+    find('#options').open = Boolean(base || keys);
 
-    next.text = state.sfz ?? '';
-    next.addEventListener('input', (event) => {
-      // Ignore volume/velocity/CC range sliders inside <sfizz-player>'s shadow DOM
-      const target = event.composedPath()[0];
-      if (!target?.matches?.('textarea'))
+    player = document.createElement('sfizz-player');
+    for (const [name, value] of Object.entries({ base, keys, labels, log }))
+      setOption(name, value);
+
+    player.toggleAttribute('readonly', Boolean(readonly));
+    player.text = sfz;
+    player.addEventListener('input', (event) => {
+      // The sliders of the player have "input" events too
+      if (!event.composedPath()[0].matches('textarea'))
         return;
 
       showError('');
-      syncPresetSelection();
-      scheduleSyncUrl();
+      showPreset();
+      syncUrlSoon();
     });
-    player = next;
-    container.replaceChildren(next);
-  }
-
-  function applyInputs(state) {
-    baseInput.value = state.base ?? '';
-    keysInput.value = state.keys ?? '';
-    optionsDetails.open = Boolean(baseInput.value || keysInput.value);
+    find('#instrument').replaceChildren(player);
+    showPreset();
   }
 
   async function loadFromUrl() {
     const token = ++loadToken;
     cancelSync();
-    let parsed;
+    let state = {};
+    let problem = '';
     try {
-      parsed = await readPlaygroundUrl(location.href);
+      state = await readPlaygroundUrl(location.href);
+      if (state.sfz === undefined) {
+        const { sfz, base, keys } = PRESETS[0];
+        state = { ...state, sfz, base: state.base ?? base, keys: state.keys ?? keys };
+      }
     } catch (error) {
-      if (token !== loadToken)
-        return;
-
-      showError(error.message);
-      presetSelect.value = '';
-      applyInputs({ base: '', keys: '' });
-      mountPlayer({ sfz: '' });
-      return;
+      problem = error.message;
     }
+    if (token !== loadToken)
+      return;
+
+    showError(problem);
+    show(state);
+  }
+
+  presetSelect.addEventListener('change', async () => {
+    const preset = PRESETS.find(({ id }) => id === presetSelect.value);
+    if (!preset)
+      return;
+
+    const token = ++loadToken;
+    if (syncTimer)
+      await syncUrl();
+    else
+      cancelSync();
 
     if (token !== loadToken)
       return;
 
     showError('');
-    if (parsed.fromUrl) {
-      applyInputs(parsed);
-      mountPlayer(parsed);
-      syncPresetSelection();
-    } else {
-      const preset = PRESETS[0];
-      const state = {
-        sfz: preset.sfz,
-        base: preset.base,
-        keys: preset.keys,
-        labels: parsed.labels,
-        log: parsed.log,
-        readonly: parsed.readonly,
-      };
-      applyInputs(state);
-      mountPlayer(state);
-      presetSelect.value = preset.id;
-    }
-  }
-
-  presetSelect.addEventListener('change', async () => {
-    const preset = PRESETS.find((candidate) => candidate.id === presetSelect.value);
-    if (!preset)
-      return;
-
-    const token = ++loadToken;
-    cancelSync();
-    showError('');
-    const state = {
-      sfz: preset.sfz,
-      base: preset.base,
-      keys: preset.keys,
-      labels: current.labels,
-      log: current.log,
-      readonly: false,
-    };
-    applyInputs(state);
-    mountPlayer(state);
+    show({ ...current, ...preset, readonly: false });
     const url = await buildShareUrl(location.href, getState());
     if (token === loadToken)
       history.pushState(null, '', url);
   });
 
-  baseInput.addEventListener('input', () => {
-    const value = baseInput.value.trim();
-    current.base = value || undefined;
-    if (player) {
-      if (value)
-        player.setAttribute('base', value);
-      else
-        player.removeAttribute('base');
-    }
-    syncPresetSelection();
-    scheduleSyncUrl();
-  });
+  for (const [name, event] of [['base', 'change'], ['keys', 'input']]) {
+    inputs[name].addEventListener(event, () => {
+      setOption(name, getState()[name]);
+      showPreset();
+      syncUrlSoon();
+    });
+  }
 
-  keysInput.addEventListener('input', () => {
-    const value = keysInput.value.trim();
-    current.keys = value || undefined;
-    if (player) {
-      if (value)
-        player.setAttribute('keys', value);
-      else
-        player.removeAttribute('keys');
-    }
-    scheduleSyncUrl();
-  });
+  async function copy(text, message) {
+    showFeedback(await copyText(text) ? message : 'Could not copy');
+  }
 
-  copyLinkButton.addEventListener('click', async () => {
-    const url = await syncUrlNow();
-    await copyText(url);
-    showFeedback('Link copied');
+  find('#copy-link').addEventListener('click', async () => {
+    const url = await syncUrl();
+    if (url)
+      copy(url, 'Link copied');
   });
-
-  copySfzButton.addEventListener('click', async () => {
-    await copyText(player?.text ?? '');
-    showFeedback('SFZ copied');
-  });
-
+  find('#copy-sfz').addEventListener('click', () => copy(player.text, 'SFZ copied'));
   shareButton.addEventListener('click', async () => {
-    const url = await syncUrlNow();
+    const url = await syncUrl();
+    if (!url)
+      return;
+
     try {
       await navigator.share({ title: 'SFZ playground', url });
     } catch (error) {
-      if (error?.name === 'AbortError')
-        return;
-
-      await copyText(url);
-      showFeedback('Link copied');
+      if (error.name !== 'AbortError')
+        copy(url, 'Link copied');
     }
   });
 
   window.addEventListener('popstate', loadFromUrl);
-  window.addEventListener('hashchange', loadFromUrl);
   loadFromUrl();
 }
+
+// The tests import this file without a page
+if (globalThis.document)
+  setupPage();
